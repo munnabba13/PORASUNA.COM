@@ -96,10 +96,13 @@ Create root .gitignore, .env.example, and verify that both web (port 3000) and a
    - ডেটা রূপান্তরের সময় সমস্ত কারেন্সি ফিল্ডকে লিগেসি `decimal(8,2)` থেকে ওভারফ্লো-প্রুফ **`NUMERIC(14,2)`**-তে রূপান্তর করো।
    - সকল মোবাইল নম্বরকে আন্তর্জাতিক E.164 ফরম্যাটে (`+8801XXXXXXXXX`) নর্মালাইজ করো এবং ডুপ্লিকেট অ্যাকাউন্ট মার্জ করো।
    - JSON মেটাডেটা ও টাইমস্ট্যাম্পগুলোকে PostgreSQL native `JSONB` এবং `TIMESTAMPTZ`-এ রূপান্তর করো।
-4. **প্রগ্রেসিভ শ্যাডো অথেনটিকেশন (পাসওয়ার্ড মাইগ্রেশন):**
-   - লিগেসি পাসওয়ার্ড MD5/SHA1/phpass ফরম্যাটে সংরক্ষণ করো এবং `legacy_password_migrated = FALSE` ফ্ল্যাগ রাখো।
-   - লগইনের সময় লিগেসি পাসওয়ার্ড মিললে সাথে সাথে modern `Argon2id` দিয়ে রিহ্যাস করে সেভ করো এবং ফ্ল্যাগ `TRUE` করো।
-5. **চেকসাম ও রো-কাউন্ট ভ্যালিডেশন:**
+4. **প্রগ্রেসিভ শ্যাডো অথেনটিকেশন ও বাল্ক Argon2id র‍্যাপিং:**
+   - কাটওভারের সময় ডেটাবেসের সমস্ত লিগেসি MD5/SHA1 পাসওয়ার্ডকে একযোগে **`Argon2id(legacy_hash)`** দিয়ে র‍্যাপ করে নাও। এর ফলে যেসকল ব্যবহারকারী কখনোই লগইন করবে না, তাদের পাসওয়ার্ডও সুরক্ষিত থাকবে।
+   - লগইনের সময় লিগেসি পাসওয়ার্ড মিললে সরাসরি আধুনিক সিঙ্গেল-লেয়ার `Argon2id(raw_password)` দিয়ে ডেটাবেস আপডেট করো।
+5. **পয়েন্ট-অফ-নো-রিটার্ন ও ৩০১ এসইও পার্মানেন্ট রিডাইরেক্ট:**
+   - লাইভ পেমেন্ট শুরু হওয়ামাত্র Point-of-No-Return কার্যকর হবে; রিভার্স সিঙ্ক ছাড়া পুরনো ডেটাবেসে রোলব্যাক নিষিদ্ধ।
+   - পুরনো সকল PHP URL (যেমন: `/course_details.php?id=123`) থেকে নতুন `/courses/{slug}` রুটে HTTP 301 Permanent Redirect কনফিগার করো।
+6. **চেকসাম ও রো-কাউন্ট ভ্যালিডেশন:**
    - একটি মাইগ্রেশন স্ক্রিপ্ট `apps/api/scripts/migrate_legacy_data.py` লিখো যা পুরাতন ডেটাবেসের তথ্য নতুন পোস্টগ্রেস টেবিলে ইনসার্ট করবে।
    - মাইগ্রেশনের পর ৪৩টি টেবিলের মোট রো সংখ্যা এবং আর্থিক টেবিলগুলোর SHA256 চেকসাম যাচাই করার স্বয়ংক্রিয় স্ক্রিপ্ট রান করো।
 
@@ -148,13 +151,13 @@ Verify zero data loss by running row count parity checks and SHA256 checksum com
    - রিসোর্স মালিকানা ও ব্যাচ মেয়াদ (`access_valid_until >= now()`) ক্যাশ করো ভার্সনড কী দিয়ে: `ent:{uid}:v{user_ver}:{type}:{id}:v{res_ver}` (TTL = `min(60s, expiry)`।
    - **ডিভাইস স্লট ভ্যালিডেশন মিডলওয়্যারে প্রতি রিকোয়েস্টে সরাসরি চেক হবে, এনটাইটেলমেন্ট ক্যাশের ভেতর নয়** (ক্যাশ ডিভাইস-বাইপাস রোধে)।
    - কিস্তিতে `PARTIALLY_PAID` অর্ডারের ক্ষেত্রে পরিশোধিত মাইলস্টোন অধ্যায়গুলোই কেবল অনুমোদিত হবে।
-6. **৮টি এন্টারপ্রাইজ RBAC রোল ও মেকার-চেকার পারমিশন:**
+6. **৮টি এন্টারপ্রাইজ RBAC রোল, মেকার-চেকার ও বাধ্যতামূলক TOTP MFA:**
    - `SUPER_ADMIN`, `FINANCE_CHECKER`, `FINANCE_MAKER`, `ACADEMIC_OPERATOR`, `SUPPORT_AGENT`, `INSTRUCTOR`, `STUDENT`, `PARENT` রোল সংজ্ঞায়িত করো।
-   - মেকার-চেকার বাধ্যবাধকতা: `FINANCE_MAKER` ড্রাফট ভাউচার প্রস্তুত করবে; পোস্টিং অনুমোদন করবে কেবল `FINANCE_CHECKER` (ডেটাবেজ লেভেলে `CHECK (created_by_id != approved_by_id)` বাধ্যবাধকতা সহ)।
-7. **প্যারেন্ট ভেরিফাইড কনসেন্ট পোর্টাল (Parent Consent Handshake):**
+   - `SUPER_ADMIN` এবং `FINANCE_CHECKER` রোলে লগইন ও আর্থিক কাজে বাধ্যতামূলক **Google Authenticator / TOTP MFA** কার্যকর করো।
+   - `SUPPORT_AGENT`-এর ১-ক্লিক ডিভাইস রিসেটে শিক্ষার্থীর ফোনে কনফার্মেশন ওটিপি অথবা `support_device_reset_audits` টেবিলে অপরিবর্তনীয় অডিট লগ সংরক্ষণ করো।
+7. **প্যারেন্ট ভেরিফাইড কনসেন্ট পোর্টাল ও সাপ্তাহিক ডাইজেস্ট:**
    - ছাত্র অভিভাবক লিংক রিকোয়েস্ট পাঠালে অভিভাবকের ইমেইল/ফোনে ভেরিফিকেশন ওটিপি যাবে। অভিভাবক অনুমোদন করলেই কেবল `parent_students` সক্রিয় (`is_verified = TRUE`) হবে।
-   - `PARENTS` টেবিলে ইমেইল ও ফোন ইউনিক থাকবে; আর `parent_students`-এ ইউনিক হবে `UNIQUE (parent_id, student_id)`।
-   - অভিভাবক ড্যাশবোর্ডে সন্তানের লাইভ ক্লাস উপস্থিতি, মডেল টেস্ট ওএমআর কার্ড এবং পেমেন্ট রসিদ প্রদর্শনের রিড-অনলি ভিউ তৈরি করো।
+   - প্রতি শুক্রবার বিকেলে অভিভাবকের কাছে সন্তানের সারা সপ্তাহের উপস্থিতি, মডেল টেস্ট রেজাল্ট ও বকেয়া কিস্তির নোটিফিকেশন সমন্বিত **Weekly Digest** এসএমএস/ইমেইলে পাঠাও।
 
 ### 🤖 Agent Execution Prompt (Phase 2):
 ```text
@@ -274,28 +277,29 @@ Verify: Open a protected PDF (verify zero copy/print); complete course to genera
 - Redis 7 Sorted Sets, MathJax 3 LaTeX Renderer, ARQ Worker (2 Pools), k6 / Locust, PgBouncer
 
 ### ৩. ধাপে ধাপে করণীয় কাজ:
-1. **সার্ভার-অথরিটেটিভ ক্লক সিঙ্ক ও মোনোটনিক কাউন্টডাউন টাইমার:**
-   - ব্যাকএন্ডে প্রতিটি পরীক্ষার সমাপ্তি সময় অথরিটেটিভভাবে সংরক্ষিত: `attempt_end_time = start_time + duration_seconds`। ব্যাকএন্ড প্রতি সেভ ও সাবমিশনে সার্ভার টাইমে যাচাই করবে: `current_time <= attempt_end_time + 10s grace`।
-   - ক্লায়েন্ট ব্রাউজারের সিস্টেম ঘড়ির বদলে `performance.now()` মোনোটনিক টাইমার এবং প্রতি ৬০ সেকেন্ডে `/api/v1/exams/{id}/time` থেকে রি-সিঙ্ক ব্যবহার করবে।
+1. **সার্ভার-অথরিটেটিভ ক্লক ও ডুয়াল এক্সাম টাইমিং উইন্ডো (Fixed Global vs Flexible Window):**
+   - লাইভ প্রতিযোগিতামূলক ভর্তি মডেল টেস্টে **Fixed Global Window (`global_start_time` ও `global_end_time`)** কার্যকর করো। দেরিতে আসা পরীক্ষার্থী অতিরিক্ত সময় পাবে না; নির্দিষ্ট সময়ে সবার খাতা একসাথে লক হবে (প্রশ্ন ফাঁস রোধ)।
+   - প্র্যাকটিস টেস্টে শিক্ষার্থীর শুরুর সময় থেকে নিজস্ব ডিউরেশন কার্যকর হবে।
+   - ক্লায়েন্ট ব্রাউজারের সিস্টেম ঘড়ির বদলে `performance.now()` মোনোটনিক টাইমার এবং প্রতি ৬০ সেকেন্ডে রি-সিঙ্ক ব্যবহার করবে।
 2. **ডুয়াল রেডিস ইনস্ট্যান্স ও হাই-স্পিড অটো-সেভ (`redis-exam-state:6380`):**
-   - সাধারণ ক্যাশের (`redis-cache:6379`, `volatile-lru` - যেখানে মেমোরি চাপে সেশন বা রেট-লিমিট ড্রপ না করে শুধু মেয়াদযুক্ত ক্যাশ ইভিক্ট হয়) বাইরে স্বাধীন **`redis-exam-state` (Port 6380, `noeviction` + AOF `appendfsync everysec`)** ইনস্ট্যান্স কনফিগার করো।
-   - প্রতি অপশন সিলেকশন সাব-৫ মিলিসেকেন্ডে Redis Hashes-এ সেভ হবে: `HSET exam:{exam_id}:student:{user_id} {question_id} {option_id}`।
+   - সাধারণ ক্যাশের (`redis-cache:6379`, `volatile-lru`) বাইরে স্বাধীন **`redis-exam-state` (Port 6380, `noeviction` + AOF `appendfsync everysec`)** ইনস্ট্যান্স কনফিগার করো। এতে লাইভ এক্সাম ডেটা এবং **ARQ `high_priority` কিউ (OTP ও পেমেন্ট)** থাকবে, যা জিরো জব লস নিশ্চিত করে।
+   - প্রতি অপশন সিলেকশন সাব-৫ মিলিসেকেন্ডে Redis Hashes-এ সেভ হবে।
    - **৩-স্তরীয় এক্সাম স্থায়িত্ব ও ডিউরেবিলিটি মডেল (3-Tier Durability):**
      - Tier 1: লোকাল IndexedDB বাফার সিকোয়েন্স একনলেজমেন্ট (`ack_seq_no`) সহ প্রতি ক্লিক সেভ করে।
      - Tier 2: ব্যাকএন্ডের `redis-exam-state` স্ট্রিমে পূর্ণ উত্তর-ম্যাপ জমা হওয়ার পরই কেবল ক্লায়েন্টকে **`HTTP 202 Accepted`** রিটার্ন করে (Zero Answer Loss)।
-     - Tier 3: ARQ `bulk_evaluation` ওয়ার্কার ডাটাবেসে `SELECT ... FOR UPDATE` দিয়ে `exam_attempts` রো লক করে খাতা মূল্যায়ন সম্পন্ন করে, যা ডুপ্লিকেট মূল্যায়ন সম্পূর্ণ রোধ করে (Worker Idempotency)।
-3. **আইসোলেটেড প্রায়োরিটি কিউ (ARQ Queue Segregation):**
-   - **Queue 1 (`high_priority`):** ওটিপি ও পেমেন্ট কলব্যাক প্রসেস করবে।
-   - **Queue 2 (`bulk_evaluation`):** পরীক্ষার ১০,০০০ খাতা মূল্যায়ন করবে, যাতে পরীক্ষার সময় সাধারণ ট্রানজেকশন আটকে না যায়।
-4. **নেগেটিভ মার্কিং ও ফেয়ার টাই-ব্রেকিং ইঞ্জিন:**
+     - Tier 3: ARQ `bulk_evaluation` ওয়ার্কার ডাটাবেসে `SELECT ... FOR UPDATE` দিয়ে `exam_attempts` রো লক করে খাতা মূল্যায়ন সম্পন্ন করে।
+3. **অন-ডিমান্ড ওএমআর পিডিএফ ও রিভিশন রিক্যালকুলেশন ইঞ্জিন:**
+   - WeasyPrint ওএমআর PDF তাৎক্ষণিকভাবে ১০,০০০ খাতার জন্য তৈরি হবে না (CPU Starvation রোধে); ফলাফল প্রকাশের পর শিক্ষার্থী ড্যাশবোর্ড থেকে "Download OMR Card" ক্লিক করলে অন-ডিমান্ডে তৈরি হয়ে Cloudflare R2-তে ক্যাশ হবে।
+   - **উত্তরমালা রিভিশন ফ্লো:** প্রশ্ন বা উত্তরে অসঙ্গতি থাকলে `re_evaluate_exam(exam_id, revision_id)` কল করে স্বয়ংক্রিয়ভাবে সমস্ত পরীক্ষার্থীর নম্বর পুনর্গণনা ও লিডারবোর্ড পুনর্গঠন করো।
+4. **MCQ ও লিখিত (CQ) সমন্বিত মেধা তালিকা (Composite Merit Ranking):**
+   - মোট নম্বর = MCQ স্বয়ংক্রিয় স্কোর + CQ গুগল ড্রাইভ খাতার শিক্ষক গ্রেডিং স্কোর।
+5. **নেগেটিভ মার্কিং ও ফেয়ার টাই-ব্রেকিং ইঞ্জিন:**
    - মার্কস সূত্র: `Marks = (Correct * M_pos) - (Incorrect * M_neg)`।
-   - **রেডিস সর্টেড সেটে টাই-ব্রেকিং:** একই মার্কস পেলে যে দ্রুত পরীক্ষা শেষ করেছে সে উপরে থাকবে:  
+   - সমান মার্কস পেলে যে দ্রুত পরীক্ষা শেষ করেছে সে উপরে থাকবে:  
      `Leaderboard_Score = Marks + (1 - TimeTakenSeconds / TotalExamSeconds) * 0.0001`।
    - Redis Sorted Sets (`ZADD exam:{exam_id}:leaderboard {score} {user_id}`) ব্যবহার করে ১০,০০০ জনের লিডারবোর্ড তৈরি হবে < ১ সেকেন্ডে।
-5. **k6 / Locust লোড টেস্টিং ভ্যালিডেশন (১০,০০০ কনকারেন্সি):**
-   - PgBouncer কানেকশন পুলার (Pool size 100) সক্রিয় করো।
-   - ৩ মিনিটে ১০,০০০ ভার্চুয়াল শিক্ষার্থী পরীক্ষায় যুক্ত হয়ে ডিবউন্সড উত্তর সেভ করার k6 টেস্ট রান করো।
-   - স্বয়ংক্রিয়ভাবে নিশ্চিত করো: P95 অটো-সেভ লেটেন্সি < ৫০ms, সাবমিশন সমাপ্তির $\le ৩০$ সেকেন্ডে সম্পূর্ণ ফলাফল প্রস্তুত, এবং ০টি DB এরর।
+6. **k6 / Locust লোড টেস্টিং ভ্যালিডেশন (১০,০০০ কনকারেন্সি):**
+   - PgBouncer কানেকশন পুলার সক্রিয় রেখে ৩ মিনিটে ১০,০০০ ভার্চুয়াল শিক্ষার্থীর অটো-সেভ ও ১৫ সেকেন্ড বার্স্ট সাবমিশন পরীক্ষা করো।
 
 ### 🤖 Agent Execution Prompt (Phase 5):
 ```text
@@ -324,45 +328,32 @@ Verify: Confirm P95 answer latency < 50ms, all 10,000 results processed in <= 30
 - bKash Tokenized Direct API SDK, SSLCommerz, WeasyPrint (PDF Invoice), pandas/csv (Python)
 
 ### ৩. ধাপে ধাপে করণীয় কাজ:
-1. **মাল্টি-মোড বিকাশ সার্ভিস (`apps/api/services/bkash.py`):**
-   - `Mode 1 (live_pgw)`: অফিশিয়াল bKash Tokenized Checkout API (`token/grant`, `checkout/create`, `checkout/execute`).
-   - `Mode 2 (sandbox_sim)`: লোকাল ডেভেলপার সিমুলেটর মোডাল (`#e2136e`), যা `DJANGO_ENV=production`-এ কঠোরভাবে `HTTP 403 Forbidden` দ্বারা সুরক্ষিত থাকবে।
-   - `Mode 3 (manual_trx)`: শিক্ষার্থী সেন্ড মানি করে TrxID সাবমিট করলে `PENDING_VERIFICATION` স্টেটে যাবে এবং মেকার-চেকার অনুমোদনে কার্যকর হবে।
+1. **মাল্টি-মোড বিকাশ সার্ভিস ও "Ask Parent to Pay" ইঞ্জিন:**
+   - `Mode 1 (live_pgw)`: অফিশিয়াল bKash Tokenized Checkout API ও বাধ্যতামূলক Re-Query।
+   - `Mode 2 (sandbox_sim)`: লোকাল ডেভেলপার সিমুলেটর মোডাল (`#e2136e`), যা `DJANGO_ENV=production`-এ `HTTP 403 Forbidden` দ্বারা সুরক্ষিত থাকবে।
+   - `Mode 3 (manual_trx)`: শিক্ষার্থী সেন্ড মানি করে TrxID সাবমিট করলে `PENDING_VERIFICATION` স্টেটে যাবে (২৪ ঘণ্টা উইন্ডো)।
+   - **"Ask Parent to Pay":** শিক্ষার্থী অভিভাবকের নম্বর দিলে ২৪ ঘণ্টার সাইনড পেমেন্ট লিংক (`/pay/req/{uuid}`) সহ SMS/WhatsApp বার্তা প্রেরণ। অভিভাবক পে করলে স্বয়ংক্রিয় এনরোলমেন্ট।
 2. **ট্রিপল-অ্যাক্সিস ডিকাপল্ড স্টেট মেশিন ও আইটেম-লেভেল এনটাইটেলমেন্ট:**
-   - **Canonical Enums:**
-     - `order_status`: `ORDER_PENDING` → `ORDER_CONFIRMED` → `ORDER_PROCESSING` → `ORDER_COMPLETED` | `ORDER_CANCELLED`।
-     - `payment_status`: `PAYMENT_UNPAID` → `PENDING_VERIFICATION` (Manual TrxID) → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`।
-     - `fulfillment_status`: `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`।
-   - **আইটেম-লেভেল গ্র্যানুলারিটি (Item-Level Entitlement):** একই অর্ডারে ডিজিটাল কোর্স ও ফিজিক্যাল বই থাকলে এনটাইটেলমেন্ট `order_item` লেভেলে নির্ণয় হয়। পার্সেল ফেরত আসলে (`RETURNED_UNDELIVERED`) শুধুমাত্র বইয়ের শিপমেন্ট স্ট্যাটাস বদলায়; ডিজিটাল কোর্সের অ্যাক্সেস সম্পূর্ণ অক্ষুণ্ণ থাকে।
-   - COD পণ্যের ক্ষেত্রে পেমেন্ট `COD_PENDING` থাকা অবস্থাতেই ফুলফিলমেন্ট `SHIPPED` হবে। কুরিয়ার কালেকশন রিকনসাইল হলে পেমেন্ট `PAYMENT_PAID` ও ফুলফিলমেন্ট `DELIVERED` হবে।
-   - চেকআউটে `Idempotency-Key: UUID` হেডার এবং `orders_payments.trx_id`-তে PostgreSQL `UNIQUE` কনস্ট্রেইন্ট নিশ্চিত করো।
-3. **ডাবল-এন্ট্রি অ্যাকাউন্টিং ও ডিফার্ড কনস্ট্রেইন্ট ট্রিগার (PostgreSQL Constraint Trigger):**
-   - **ড্রাফট নমনীয়তা ও ডেফার্ড ভ্যালিডেশন:** ড্রাফট প্রস্তুতকালে (`status = 'DRAFT'`) লাইন আইটেমের সাময়িক অসমতা অনুমোদিত। ভাউচার যখন `POSTED` স্টেটে ট্রানজিশন করে, কেবল তখনই ট্রানজ্যাকশন `COMMIT`-এর মুহূর্তে PostgreSQL `CONSTRAINT TRIGGER trg_check_voucher_balance ... DEFERRABLE INITIALLY DEFERRED` সমতা ($\sum \text{Debit} \equiv \sum \text{Credit}$) যাচাই করে।
-   - **পোস্টেড ভাউচার প্রটেকশন:** `trg_protect_posted_journals` ট্রিগার দিয়ে `POSTED` ভাউচারের যেকোনো রো `UPDATE` বা `DELETE` সম্পূর্ণ নিষিদ্ধ করো (সংশোধন কেবল `reverse_tnx = 1` দিয়ে)।
-   - কালেকশন ইভেন্টে (JV-COL): `Debit: bKash Clearing Account ৳৫,০০০`, `Credit: Course Sales Revenue ৳১,৫০০` (৩০%), `Credit: Teacher Payable Liability ৳৩,৫০০` (৭০% - Escrow Pending)।
-   - **৪৮ ঘণ্টার এসক্রো হোল্ড ও ডিসপিউট ফ্রিজ:** শিক্ষক ও অ্যাফিলিয়েটের পাওনা বিক্রি হওয়ামাত্র লেজারে জমা হবে, তবে তা **উত্তোলনযোগ্য (Withdrawable) হবে অর্ডারের ৪৮ ঘণ্টা পর (রিফান্ড উইন্ডো অতিক্রান্ত হলে)**। ৪৮ ঘণ্টার মধ্যে রিফান্ড আবেদন জমা পড়লে উক্ত রয়্যালটি স্বয়ংক্রিয়ভাবে `FROZEN_PENDING_DISPUTE` স্টেটে লক হবে।
-4. **কার্ট ও চেকআউট প্রাইস স্ন্যাপশট এবং কুপন লাইফসাইকেল (Contra-Revenue `40109000`):**
-   - ইউনিফাইড কার্ট (ডিজিটাল কোর্স + ফিজিক্যাল বই) এবং চেকআউটের মুহূর্তে অপরিবর্তনীয় প্রাইস স্ন্যাপশট (`price_at_purchase`, `discount_applied`, `tax_amount`, `shipping_allocated`) সংরক্ষণ করো।
-   - **কুপন লাইফসাইকেল:** `RESERVED` (১৫ মিনিট Redis TTL ও অ্যাটমিক লুয়া স্ক্রিপ্ট লিমিট চেক) → `REDEEMED` (`PAYMENT_PAID`-এ ডাটাবেস এন্ট্রি) → `RELEASED` (অর্ডার বাতিল বা টাইমআউটে স্বয়ংক্রিয় আনলক)।
-   - ডিসকাউন্টের টাকা সরাসরি সেলস থেকে কেটে গোপন না করে **Sales Discounts & Allowances (40109000)** নামক Contra-Revenue অ্যাকাউন্টে রেকর্ড করো।
+   - `order_status`: `ORDER_PENDING` → `ORDER_CONFIRMED` → `ORDER_PROCESSING` → `ORDER_COMPLETED` | `ORDER_CANCELLED`।
+   - `payment_status`: `PAYMENT_UNPAID` → `PENDING_VERIFICATION` → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` (বা রিজেক্ট হলে `PAYMENT_PAID`)-এ প্রত্যাবর্তন।
+   - `fulfillment_status`: `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`।
+   - মিক্সড কার্টে ডিজিটাল কোর্স ও ফিজিক্যাল বইয়ের এনটাইটেলমেন্ট আইটেম-লেভেলে পরিচালিত হবে।
+3. **ডাবল-এন্ট্রি অ্যাকাউন্টিং, ডুয়াল ডিফার্ড ট্রিগার ও মেকার-চেকার:**
+   - `journal_items` এবং `journal_vouchers` উভয় টেবিলে ডিফার্ড ট্রিগার (`trg_check_voucher_balance_on_post`) কার্যকর করো, যা `DRAFT → POSTED` ট্রানজিশনের সময় $\sum 	ext{Debit} \equiv \sum 	ext{Credit}$ পরীক্ষা করবে।
+   - কনস্ট্রেইন্ট: `CHECK (status != 'POSTED' OR approved_by_id IS NOT NULL)` এবং `CHECK (approved_by_id IS NULL OR created_by_id != approved_by_id)`।
+   - পোস্টিং প্রোসিডিউর: `SELECT post_journal_voucher(:voucher_id, :checker_id);`।
+   - সিস্টেম বট (`is_system_bot = TRUE`) পেমেন্ট কালেকশন ভাউচার (`JV-COL`) অটো-পোস্ট করবে; কিন্তু ব্যাংক সেটেলমেন্ট (`JV-SET`), টিচার পে-আউট ও রিফান্ড মানুষের মেকার-চেকার দ্বারা ছাড় হবে।
+   - **৪৮ ঘণ্টার এসক্রো হোল্ড ও ওয়াচ-প্রগ্রেস স্ন্যাপশট:** রিফান্ড আবেদনে তৎক্ষণাৎ ওয়াচ-টাইম স্ন্যাপশট লক করো; রয়্যালটি ৪৮ ঘণ্টা এসক্রোতে থাকবে।
+4. **কার্ট, কুপন ZSET হোল্ড ইঞ্জিন ও কন্ট্রা-রেভিনিউ অ্যাকাউন্টিং:**
+   - Redis ZSET (`coupon:{code}:holds` with user_id, expiry_timestamp) ভিত্তিক কুপন হোল্ড মেকানিজম তৈরি করো (Zero Quota Leakage)।
+   - প্ল্যাটফর্ম প্রমোশনাল ডিসকাউন্ট ডিফল্টভাবে প্ল্যাটফর্মের আয় থেকে বহন করবে (`Debit: 40109000`), শিক্ষকের চুক্তিবদ্ধ মূল রয়্যালটি অপরিবর্তিত থাকবে।
 5. **কিস্তি পেমেন্ট সিস্টেম (Installments) ও আনুপাতিক রয়্যালটি:**
-   - কোর্স মূল্য $\ge$ ৳৫,০০০ হলে ২-৩ কিস্তির অপশন দাও।
-   - মাইলস্টোন এক্সেস: ১ম কিস্তিতে শুরুর অধ্যায় আনলক হবে; বাকিগুলো বকেয়া কিস্তি পরিশোধ না করা পর্যন্ত লক থাকবে।
-   - **রয়্যালটি এক্রুয়াল:** সংগৃহীত কিস্তির নগদ প্রাপ্তির অনুপাতে (৭০%) শিক্ষকের পেয়েবল জমা হবে। অনাদায়ী কিস্তি `Accounts Receivable (10211000)` এবং খেলাপিতে `Bad Debt Expense (50180030)`।
-6. **ক্যাশ অন ডেলিভারি (COD), রিটার্ন পার্সেল ও ইনভেন্টরি কস্টিং (FIFO):**
-   - Steadfast/Pathao Courier API দিয়ে পার্সেল বুকিং, ট্র্যাকিং ও ডেলিভারি ফি আয় (`40105000`)।
-   - **সঠিক সংবিধিবদ্ধ COA খতিয়ান:**
-     - ডেলিভারি সম্পন্ন হলে: `Debit: Accounts Receivable - Courier COD Clearing (10215104)`, `Debit: Cost of Goods Sold - COGS (50110000)`, `Credit: Physical Book Sales Revenue (40104000)`, `Credit: Book Inventory Asset (10300000)`।
-     - **অডেলিভারকৃত পার্সেল ফেরত (Undelivered RTO):** কুরিয়ার থেকে পার্সেল ফেরত আসলে সংরক্ষিত স্টক সক্রিয় স্টকে ফিরে আসবে (`Reserved Stock → Available Stock`); পূর্বে COGS না হওয়ায় কোনো ভুল COGS রিভার্সাল হবে না। কেবল রিটার্ন কুরিয়ার খরচ রেকর্ড হবে: `Debit: Courier Delivery Expense (50180015)`, `Credit: Accounts Payable - Logistics Partner (20101000)`।
-     - **ডেলিভারির পর ফেরত:** গ্রাহক ডেলিভারি নেওয়ার পর বই ফেরত দিলে তবেই COGS রিভার্সাল হবে: `Debit: Book Inventory Asset (10300000)`, `Credit: Cost of Goods Sold - COGS (50110000)`। ইনভেন্টরি মূল্যায়ন পদ্ধতি FIFO।
-   - **Django ASGI vs Sync ORM বাউন্ডারি:** ফিন্যান্স ও পেমেন্ট সার্ভিসগুলো সিঙ্ক্রোনাস ট্রানজ্যাকশনে লিখবে এবং `sync_to_async(thread_sensitive=True)` দিয়ে এএসজিআই এন্ডপয়েন্ট থেকে এক্সিকিউট করবে। PgBouncer পুলিং মোডের কারণে `CONN_MAX_AGE=0` কার্যকর থাকবে।
-7. **বিকাশ ও ব্যাংক স্টেটমেন্ট CSV রিকনসিলিয়েশন (মেকার-চেকার ১-টু-N ব্যাচ):**
-   - ফিন্যান্স মেকার CSV আপলোড করলে সিস্টেম `SettlementBatch (Draft)` প্রস্তুত করবে (১টি ব্যাংক ট্রান্সফারে শত শত পেমেন্ট)।
-   - ফিন্যান্স চেকার অডিট রিপোর্ট দেখে অনুমোদন করলে তবেই `JV-SET` পোস্ট হবে।
-   - ডাটাবেস কনস্ট্রেইন্ট: `CHECK (created_by_id != approved_by_id)`।
-8. **সংবিধিবদ্ধ রিফান্ড ইঞ্জিন, সার্টিফিকেট ব্লক ও রয়্যালটি ক্ল-ব্যাক:**
-   - রিফান্ড পলিসি গেট: ৪৮ ঘণ্টার মধ্যে হতে হবে, ভিডিও ওয়াচটাইম < ১৫% হতে হবে এবং **কোর্স সার্টিফিকেট অর্জিত থাকলে রিফান্ড আবেদন স্বয়ংক্রিয় ব্লক (`REFUND_BLOCKED_CERTIFICATE_ISSUED`)** হতে হবে।
-   - অনুমোদন সাপেক্ষে bKash Refund API কল করে একটি `transaction.atomic()` ব্লকে রিভার্সাল জার্নাল (`reverse_tnx = 1`) পোস্ট করো এবং কোর্স এনরোলমেন্ট বাতিল করো।
+   - কোর্স মূল্য $\ge$ ৳৫,০০০ হলে ২-৩ কিস্তির অপশন দাও। মাইলস্টোন ভিত্তিক অধ্যায় আনলক এবং সংগৃহীত কিস্তির অনুপাতে রয়্যালটি এক্রুয়াল।
+6. **ক্যাশ অন ডেলিভারি (COD), ত্রুটিযুক্ত বই রাইট-অফ ও ভ্যাট:**
+   - ডেলিভারি সম্পন্ন হলে: `Debit: COD Clearing (10215104)`, `Debit: COGS (50110000)`, `Credit: Book Revenue (40104000)`, `Credit: Inventory (10300000)`।
+   - অডেলিভারকৃত পার্সেল ফেরত: কোনো COGS রিভার্সাল নেই; সংরক্ষিত স্টক ইনভেন্টরিতে ফেরত; রিটার্ন চার্জ: `Debit: Courier Delivery Expense (50180015)`।
+   - ডেলিভারির পর ত্রুটিযুক্ত বই ফেরত: সাধারণ স্টকে ফেরত না দিয়ে ড্যামেজড স্ক্র্যাপ রাইট-অফ করো (`Debit: Damaged Inventory 10300050 / Write-off 50180035`, `Credit: COGS 50110000`)।
+   - কালেকশন জার্নালে ভ্যাট আউটপুট ক্রেডিট: `Credit: VAT Payable (20104000)`।
 
 ### 🤖 Agent Execution Prompt (Phase 6):
 ```text
@@ -506,3 +497,10 @@ Verify: Run production build locally with Docker Compose; verify website loads, 
 23. ✅ ৮টি গ্র্যানুলার RBAC রোলে মেকার-চেকার পলিসি প্রযোজ্য থাকবে এবং অভিভাবক সম্মতি-ভিত্তিক ওটিপি দিয়ে লিঙ্ক হয়ে সন্তানের অগ্রগতি দেখতে পারবে।
 24. ✅ ভবিষ্যতের মোবাইল অ্যাপের জন্য একই REST API কোনো পরিবর্তন ছাড়াই প্রস্তুত থাকবে।
 25. ✅ **ডাইনামিক ফ্রন্টএন্ড ও সার্ভার-ড্রিভেন পেজ বিল্ডার (Dynamic-by-Data Frontend & Block CMS):** কোড ডেপ্লয় ছাড়াই অ্যাডমিন প্যানেল থেকে থিম টোকেন, মেনু, ব্যানার ও ব্লক লেআউট পরিবর্তনযোগ্য থাকবে; ইচ্ছাকৃত ভাঙা ব্লক পুরো পেজ ভাঙবে না; এবং CMS বন্ধ থাকলেও সাইটের অথেনটিকেশন, পেমেন্ট ও এক্সাম ইঞ্জিন নির্বিঘ্নে চলবে।
+4. **লেকচার টাইমস্ট্যাম্পভিত্তিক ডাউট-সলভিং (Timestamped Doubt-Solving & Q&A):**
+   - শিক্ষার্থী ভিডিওর নির্দিষ্ট সেকেন্ডে পজ করে প্রশ্ন করবে (`timestamp_seconds`)।
+   - শিক্ষক/টিএ প্যানেলে টাইমস্ট্যাম্পযুক্ত প্রশ্ন তালিকা থাকবে এবং এক ক্লিকে ভিডিওর নির্দিষ্ট ফ্রেমে গিয়ে উত্তর প্রদান করা যাবে।
+5. **অডিও-অনলি ও লো-ব্যান্ডউইথ মোড (Audio-Only Mode):**
+   - প্রান্তিক এলাকার ধীরগতির ৩জি শিক্ষার্থীদের জন্য প্লেয়ারে "Audio Only" টগল বাটন দাও, যা ভিডিও অফ করে অডিও ও লেকচার শিট দেখাবে (৯০% ডেটা সাশ্রয়ী)।
+
+

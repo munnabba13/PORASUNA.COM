@@ -131,10 +131,15 @@ flowchart LR
   - Unified cart supporting mixed product types: Digital Courses, Physical Lecture Notes/Books, and Access Extensions.
   - When physical products are added, delivery address selection and courier option become mandatory.
   - **Immutable Price Snapshot:** At checkout initiation, `order_items` records an unalterable price snapshot (`unit_price_at_purchase`, `coupon_discount_applied`, `tax_amount`, `shipping_fee_allocated`). Subsequent changes to catalog prices or coupon expiration do not alter placed orders.
-  - **Coupon Reservation Lifecycle (RESERVED, REDEEMED, RELEASED):**
-    - `RESERVED`: At checkout initiation, system creates a 15-minute temporary hold in Redis (`coupon:reserve:{coupon_code}:{user_id}`). An atomic Redis Lua script checks global/user caps and decrements the reservation counter without database lock contention.
-    - `REDEEMED`: Upon successful payment verification (`PAYMENT_PAID`), the reservation is atomically committed to the persistent database (`orders_coupon_usages`) and the Redis reservation key is cleaned up.
-    - `RELEASED`: If the checkout is abandoned, cancelled (`ORDER_CANCELLED`), or the 15-minute payment window times out, the Redis key expires naturally (or is explicitly deleted), immediately releasing the coupon quota for other students.
+  - **Coupon Reservation Lifecycle via Redis ZSET (Zero Quota Leakage):**
+    - `RESERVED`: At checkout initiation, system creates a 15-minute temporary hold in a Redis Sorted Set (`coupon:{code}:holds`) where member is `user_id` and score is `expiration_timestamp`. An atomic Redis Lua script sweeps expired holds (`ZREMRANGEBYSCORE`) and validates active capacity (`ZCARD`) before reserving, completely eliminating quota leakages caused by standalone key expiration.
+    - `REDEEMED`: Upon successful payment verification (`PAYMENT_PAID`), the reservation is atomically committed to the persistent database (`orders_coupon_usages`) and the user hold is purged from Redis.
+    - `RELEASED`: If the checkout is abandoned, cancelled (`ORDER_CANCELLED`), or the 15-minute payment window times out, the hold naturally expires and is pruned by the Lua sweep, immediately releasing the coupon quota for other students.
+- **"Ask Parent to Pay" Workflow (অভিভাবককে দিয়ে পরিশোধ করান):**
+  - Students selecting courses at checkout can delegate payment to their parents by providing the parent's mobile phone number or email address.
+  - The system generates an unalterable, cryptographically signed 24-hour payment request URL: `https://porasuna.com/pay/req/{uuid}`.
+  - Automated SMS and WhatsApp messages are instantly dispatched to the parent: *"আপনার সন্তান [কোর্সের নাম]-এ ভর্তির জন্য পেমেন্ট রিকোয়েস্ট পাঠিয়েছে। ফি: ৳[মূল্য]। পরিশোধের লিঙ্ক: [URL] (মেয়াদ ২৪ ঘণ্টা)।"*
+  - Parents can pay securely from their own bKash, Nagad, or Bank cards; upon payment confirmation, the student is instantly enrolled and both student and parent receive SMS confirmation and PDF invoices.
 - **Dynamic Coupon & Promotion Engine:**
   - Support Percentage discounts (e.g., 20% off), Fixed discounts (e.g., ৳500 off), First-order promos, Course-specific codes, and Category vouchers.
   - Granular validation rules: `min_order_amount`, `max_discount_cap`, `valid_until`, `max_uses_total`, `max_uses_per_user`.
@@ -165,6 +170,17 @@ flowchart LR
     - **Tier 2 (Device Fingerprint):** Maximum 10 OTP requests per hardware/browser fingerprint per 24 hours.
     - **Tier 3 (Shared Network IP - Leaky Bucket):** To prevent blocking legitimate students in coaching centers, student hostels, and university campuses who share a single public IP address, the system applies a **Leaky Bucket Velocity Limiter (capacity: 60 OTPs per IP per hour)**. If a high-velocity burst occurs on a shared IP, instead of dropping requests, students are presented with a **Cloudflare Turnstile CAPTCHA** challenge, preserving the "Zero Student Lockout" policy.
     - Cloudflare Turnstile CAPTCHA verification required before issuing registration OTP or retrying failed logins.
+
+
+
+- **Mandatory TOTP MFA for Sensitive Roles:**
+  - `SUPER_ADMIN`, `FINANCE_CHECKER`, and `FINANCE_MAKER` require mandatory Google Authenticator / TOTP Multi-Factor Authentication upon login.
+  - High-risk operations (voucher posting, payout approvals, refunds) mandate **Step-Up Authentication (Re-Prompt OTP/TOTP)**.
+- **Support Agent Device Reset Guard & Audit:**
+  - `SUPPORT_AGENT` 1-click device reset requires student OTP verification on their registered mobile number, preventing account hijacking via social engineering.
+  - Every reset event is immutably logged in `support_device_reset_audits` capturing agent ID, timestamp, IP, session, and administrative rationale.
+- **Automated Weekly Parent Digest:**
+  - Every Friday afternoon, an automated SMS and Email digest is dispatched to linked parents summarizing student weekly attendance percentage, model test scores, and upcoming installment reminders.
 
 ### 5.3 Module 3: Student Learning Dashboard & Journey
 *Priority: P0 (Must Have)*
@@ -214,6 +230,15 @@ flowchart LR
   - Timestamp saved to Redis/PostgreSQL every 5 seconds.
   - Player automatically resumes from the last-watched position.
 
+
+- **Audio-Only & Data-Saver Mode for Rural Students:**
+  - Built-in "Audio Only" toggle designed for 2G/3G low-bandwidth connections in rural Bangladesh.
+  - Stops video segment decoding, streams lightweight audio, and retains the active lecture sheet canvas, saving up to 90% mobile data bandwidth.
+- **Timestamped Doubt-Solving & Q&A Engine:**
+  - Students can pause lecture playback at any timestamp (e.g. 14m 25s) to submit contextual academic questions.
+  - Teacher/TA portal displays questions pinned to exact video frames with 1-click jump-to-timestamp playback and mathematical LaTeX response inputs.
+  - Peer upvoting and 1-click promotion to Lecture FAQs.
+
 ### 5.6 Module 6: Multi-Platform Live Class & Webinar Hub
 *Priority: P0 (Must Have)*
 - **Supported Live Platforms:**
@@ -247,10 +272,10 @@ flowchart LR
 *Priority: P0 (Must Have — Complete High-Throughput Specification)*
 - **Question Types:** MCQs (Single/Multiple choice), Creative/CQ (Written with file upload), Short questions.
 - **Equation Rendering:** Seamless MathJax 3 LaTeX formula rendering (`tex-svg.js`) in questions and options.
-- **Server-Authoritative Clock & Monotonic Timer Countdown:**
-  - Authoritative exam end time is computed and stored on the backend: `attempt_end_time = start_time + exam_duration_seconds`.
-  - Backend verifies on every auto-save (`HSET`) and submission: `current_server_time <= attempt_end_time + 10s grace_period`. Any late request beyond grace is rejected.
-  - The client UI countdown uses browser monotonic timing (`performance.now()`) with periodic resync from `/api/v1/exams/{id}/time` every 60 seconds, eliminating vulnerabilities from client device clock manipulation.
+- **Server-Authoritative Clock & Dual Timing Windows (Leak Prevention):**
+  - **Competitive Live Exams (Model Tests):** Strict **Fixed Global Window (`global_start_time` & `global_end_time`)**. All candidates must submit by `global_end_time` regardless of when they start (late entrants only receive remaining time; zero extensions). The server terminates all live attempts simultaneously at deadline, completely preventing post-completion question leaks.
+  - **Practice / Self-Paced Quizzes:** Flexible duration calculated per attempt (`attempt_end_time = start_time + duration`).
+  - The client UI countdown uses browser monotonic timing (`performance.now()`) with periodic resync from `/api/v1/exams/{id}/time` every 60 seconds.
 - **Client-Side IndexedDB Offline Buffer & Sequence Acknowledgement:**
   - Student answer clicks are immediately persisted in client-side `IndexedDB` with a local sequence number (`seq_no`).
   - The backend returns an acknowledgement receipt (`ack_seq_no`) once the answer is persisted in Redis.
@@ -260,29 +285,33 @@ flowchart LR
   - **Student Heartbeat & State:** `SET exam:{exam_id}:student:{user_id}:state "in_progress" EX {exam_duration + 300}`.
   - **Instant Merit Leaderboard:** `ZADD exam:{exam_id}:leaderboard {final_score} {user_id}`.
   - **Instant Top-100 Extraction:** `ZREVRANGE exam:{exam_id}:leaderboard 0 99 WITHSCORES` (< 1ms execution).
-- **Dual Independent Redis Instances (Process-Level Policy Separation):**
+- **Dual Independent Redis Instances (Zero Task Loss Architecture):**
   - **`redis-cache` (Port 6379, 1GB RAM, `volatile-lru`):** Dedicated to catalog cache, session metadata, and rate-limit buckets. Keys with explicit TTLs (catalog/response caches) are evicted under memory pressure, preserving active student sessions and security states.
-  - **`redis-exam-state` (Port 6380, 2GB RAM, strict `noeviction` + `appendonly yes` + `appendfsync everysec`):** Dedicated to live exam state, distributed locks, and real-time leaderboards. Data is never evicted automatically. Memory monitored with alert threshold at 85% to prioritize core exam writes.
+  - **`redis-exam-state` (Port 6380, 2GB RAM, strict `noeviction` + `appendonly yes` + `appendfsync everysec`):** Dedicated to live exam state, distributed locks, real-time leaderboards, and the **ARQ `high_priority` queue** (OTP, payment callbacks, invoices). Guaranteed zero data loss across server restarts.
 - **Automated Negative Marking & Tie-Breaking Engine:**
   - Mathematical Scoring Formula:
     $$\text{Marks} = (N_{correct} \times M_{pos}) - (N_{incorrect} \times M_{neg})$$
     where $M_{pos} = 1.0$ (or question marks), $M_{neg} \in \{0.00, 0.25, 0.50, 1.00\}$ (configurable per exam), and unanswered questions incur 0 penalty.
   - **Fair Tie-Breaking Composite Score in Redis Sorted Sets:**
-    - To eliminate unfair lexicographical sorting by user ID when marks are tied, submission speed is mathematically encoded into the leaderboard score:
+    - Speed is mathematically encoded into the leaderboard score:
       $$\text{Leaderboard Score} = \text{Marks} + \left(1 - \frac{\text{TimeTakenSeconds}}{\text{TotalExamSeconds}}\right) \times 0.0001$$
-    - Result: Students with identical marks are ranked with 100% fairness — the student who completed the test faster is awarded the higher merit position.
 - **Client Full-Payload Backup & Durable 202 Accepted:**
   - At final submit, the client sends its complete IndexedDB answer-map backup.
   - The backend returns **`HTTP 202 Accepted`** strictly after the submission payload is committed to the persistent `redis-exam-state` stream/queue.
+- **Lazy / On-Demand WeasyPrint OMR PDF Generation (CPU Starvation Prevention):**
+  - Batch generation of 10,000 WeasyPrint PDFs during mass submission is strictly prohibited to avoid CPU event-loop starvation.
+  - ARQ evaluation workers write raw student scores, negative marking subtotals, and percentile ranks to Redis and PostgreSQL in sub-second batches.
+  - Graphical OMR scorecard PDFs are generated on-demand when student/parent clicks "Download OMR Card" and permanently cached in Cloudflare R2.
+- **Answer Key Revision & Automated Re-scoring Engine:**
+  - Includes `exam_answer_key_revisions` audit tracking.
+  - In the event of an official answer key discrepancy or question drop, Academic Operators can submit an approved correction triggering `re_evaluate_exam(exam_id, revision_id)`.
+  - The system recalculates all student marks, updates OMR summaries, and atomically reconstructs the Redis Sorted Sets leaderboard without idempotency deadlocks.
+- **MCQ + Written (CQ) Composite Ranking:**
+  - Total Merit Score = MCQ Auto-Graded Score + CQ Teacher-Graded Score (from Drive script review).
+  - Displays provisional MCQ merit rank instantly, and publishes final composite rank once teacher script grading completes.
 - **Dedicated Priority Queues & Worker Segregation:**
   - **Queue 1 (`high_priority`):** Transactional OTPs, payment callbacks, enrollment activation, and PDF invoice generation.
-  - **Queue 2 (`bulk_evaluation`):** Exam answer evaluation, bulk OMR scorecard dispatch, and Meta CAPI telemetry.
-- **Thundering Herd Submission Buffer & ARQ Queue:**
-  - At exam deadline, 10,000 simultaneous submissions are ingested into ARQ worker queue 2 (`bulk_evaluation`).
-  - Asynchronous ARQ worker pool evaluates answers against the pre-cached answer key hash, calculates percentiles, updates leaderboards, and writes permanent records to PostgreSQL in batched transactions without database locking.
-- **OMR-Style Graphical Scorecards & Weak-Topic Analytics:**
-  - Graphical OMR bubble representation displaying student response vs correct answer.
-  - Topic-wise accuracy breakdown (e.g., Physics: Optics 40%, Mechanics 85%) with targeted course revision recommendations.
+  - **Queue 2 (`bulk_evaluation`):** Exam answer evaluation, re-scoring workers, and Meta CAPI telemetry.
 
 ### 5.10 Module 10: Student Google Drive Submissions & Teacher Grading Portal
 *Priority: P0 (Must Have)*
@@ -312,12 +341,12 @@ flowchart LR
 > **Implementation Rule:** The `sandbox_sim` mode MUST be enabled **only** when `DJANGO_ENV=development` or `BKASH_MODE=sandbox` is explicitly set in the server's environment variables. If `DJANGO_ENV=production` is detected, the backend must refuse to load the sandbox simulator route entirely — returning `HTTP 403 Forbidden`. This prevents accidental course unlocking in production via the mock OTP. The frontend remote config (`/api/v1/core/config`) must also suppress the sandbox UI when in production mode.
 - **Decoupled 3-Axis Order, Payment & Fulfillment State Machines:**
   - **`order_status`:** `ORDER_PENDING` → `ORDER_CONFIRMED` → `ORDER_PROCESSING` → `ORDER_COMPLETED` | `ORDER_CANCELLED`.
-  - **`payment_status`:** `PAYMENT_UNPAID` → `PENDING_VERIFICATION` (Manual TrxID) → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`.
+  - **`payment_status`:** `PAYMENT_UNPAID` → `PENDING_VERIFICATION` (Manual TrxID with 24-hr review window) → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` (or returns to `PAYMENT_PAID` if refund rejected) | `PAYMENT_FAILED`.
   - **`fulfillment_status`:** `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`.
   - **Item-Level Entitlement Granularity in Mixed Carts:** Entitlement decisions (`can_access`) are evaluated strictly at the `order_item` level rather than order-wide. If a customer purchases a digital course and a physical book in a single order, a returned physical parcel (`RETURNED_UNDELIVERED`) updates logistics status without affecting or revoking access to the digital course.
   - **COD Decoupling:** For physical books, shipment occurs while payment is `COD_PENDING`. When courier delivers and collects cash, payment updates to `PAYMENT_PAID` and fulfillment updates to `DELIVERED`.
-  - Manual Payments: Transitions through `PENDING_VERIFICATION` requiring finance maker review and checker approval.
-  - Late Payments: If a gateway callback confirms payment after an order was auto-cancelled due to timeout, the system atomically re-evaluates course availability, creates the paid order, and posts the collection voucher.
+  - **Manual Payments (24-Hour Timeout Window):** Orders with `payment_status = 'PENDING_VERIFICATION'` bypass the 15-minute checkout timeout and remain active for 24 hours for finance maker audit.
+  - **Watch Progress Snapshot on Refund Request:** When a student clicks "Request Refund", the system freezes `refund_watch_progress_snapshot = current_progress` at that exact timestamp. Eligibility (< 15%) is evaluated solely against the snapshot, preventing students from exhausting courses while awaiting administrative review. If refund is rejected, payment state reverts to `PAYMENT_PAID` and royalties return to normal escrow.
 - **Installment (কিস্তি) Proportional Royalty Recognition:**
   - For courses purchased via installments, instructor royalties are **strictly accrued in proportion to each collected installment cash payment** (e.g., 70% of the actual installment received).
   - Uncollected installment balances are tracked in `Accounts Receivable (10211000)`. If a student drops out after Installment 1, the platform never owes uncollected royalties on future installments. Uncollectible installments are written off to `Bad Debt Expense (50180030)`.
@@ -327,7 +356,9 @@ flowchart LR
   - **Dispute Freeze:** If a student files a refund request at any point during the 48-hour window, the associated royalties and commissions transition immediately into `FROZEN_PENDING_DISPUTE` status, preventing automated release until resolved by finance review.
 - **Physical Book Returns & Inventory Costing (FIFO):**
   - **Undelivered Returned COD Parcels (RTO):** If a parcel is returned undelivered by the courier, warehouse stock is unreserved back to inventory (`Reserved Stock → Available Stock`). **No COGS reversal is posted** because COGS is strictly recognized upon delivery. The return shipping fee is expensed: `Debit: Courier Delivery Expense (50180015)`, `Credit: Accounts Payable - Logistics Partner (20101000)`.
-  - **Delivered Returns / Replacements:** If a customer accepts delivery and subsequently returns a defective copy, inventory is restored and COGS is reversed: `Debit: Physical Book Inventory Asset (10300000)`, `Credit: Cost of Goods Sold - COGS (50110000)`. Inventory follows First-In, First-Out (FIFO).
+  - **Delivered Returns / Replacements & Damaged Scrap Write-Off:** If a customer accepts delivery and subsequently returns a defective copy, defective goods are not returned to active saleable inventory at full value. They are recognized in a damaged inventory asset or written off: `Debit: Damaged/Defective Book Inventory Asset (10300050) / Inventory Write-Off Expense (50180035)`, `Credit: Cost of Goods Sold - COGS (50110000)`.
+- **Platform Promotional Discount Absorption Policy:**
+  - Promotional discounts (coupons) are absorbed by the platform as a Contra-Revenue (`Debit: 40109000`) and do not reduce the instructor's contractual gross royalty percentage, unless an instructor contract explicitly enables proportional discount sharing (`deduct_discounts = TRUE`).
 - **Payment Idempotency & Double-Charge Protection:**
   - Checkout initiation requires an `Idempotency-Key: UUID` header.
   - Mandatory PostgreSQL `UNIQUE` constraint on `orders_payments.trx_id`. Duplicate webhook or callback attempts return existing order status with `200 OK` without creating duplicate vouchers or double-crediting student enrollments.
@@ -402,10 +433,19 @@ The COA is structured under 5 root account types, modernizing legacy `acc_chart_
    - Operating Expenses: Payment Gateway Fees (`50180005`), Teacher Commission Expense (`50180010`), Courier Delivery Expense (`50180015`), Affiliate Commission Expense (`50180025`), **Bad Debt Expense (`50180030`)**, Server/Cloud Hosting (`50180020`), Ads/Marketing (`50401000`).
 
 #### 5.12.2 Balanced Journal Voucher Engine & Deferred Constraint Trigger
-- **Draft Voucher Flexibility & Deferred Balance Verification:** Finance makers can draft multi-line vouchers incrementally (`status = 'DRAFT'`). The strict mathematical balance rule ($\sum \text{Debit} \equiv \sum \text{Credit}$) is evaluated via a PostgreSQL **Deferred Constraint Trigger** (`trg_check_voucher_balance AFTER INSERT OR UPDATE ON journal_items DEFERRABLE INITIALLY DEFERRED`) which specifically executes when the parent voucher transitions to `POSTED` (or `APPROVED`) at transaction `COMMIT`. Any discrepancy causes an atomic transaction `ROLLBACK`.
-- **Voucher Lifecycles:** `Draft` → `Submitted` → `Approved` → `Posted`.
+- **Draft Voucher Flexibility & Two-Way Deferred Balance Verification:** Finance makers can draft multi-line vouchers incrementally (`status = 'DRAFT'`). To ensure zero unbalanced vouchers can ever be committed, PostgreSQL enforces two complementary deferred constraint triggers:
+  1. `trg_check_voucher_balance AFTER INSERT OR UPDATE ON journal_items DEFERRABLE INITIALLY DEFERRED`
+  2. `trg_check_voucher_balance_on_post AFTER UPDATE OF status ON journal_vouchers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'POSTED') EXECUTE FUNCTION fn_verify_voucher_balance();`
+  - When transitioning `DRAFT → POSTED`, the trigger verifies $\sum \text{Debit} \equiv \sum \text{Credit}$ at transaction `COMMIT`; any fractional mismatch rolls back the entire transaction.
+- **Posting Stored Procedure (`post_journal_voucher`):**
+  - All voucher postings execute strictly through a transactional PostgreSQL function `post_journal_voucher(voucher_id, checker_id)` that validates approver permissions and mathematical balance before setting status.
+- **Maker-Checker Database Constraints:**
+  - `CHECK (status != 'POSTED' OR approved_by_id IS NOT NULL)` ensures posted vouchers cannot bypass approval via NULL.
+  - `CHECK (approved_by_id IS NULL OR created_by_id != approved_by_id)` guarantees independent four-eyes review.
+- **System Bot vs Human Maker-Checker Scope:**
+  - Automated gateway collection vouchers (`JV-COL`) are generated and posted by system bot (`is_system_bot = TRUE`) based on server-to-server bKash `/query-payment` cryptographic verification.
+  - CSV Settlement batches (`JV-SET`), instructor payouts, manual TrxIDs, and student refunds strictly require human Maker-Checker execution (`FINANCE_MAKER` stages drafts; `FINANCE_CHECKER` audits and posts).
 - **Strict Database-Level Immutability Guard:** The `trg_protect_posted_journals` trigger enforces that once a voucher has `status = 'POSTED'`, any `UPDATE` or `DELETE` attempt on `journal_items` or the parent `journal_vouchers` record is blocked with a database exception (`RAISE EXCEPTION 'Cannot modify or delete items of a POSTED voucher'`). Corrections must be made strictly via offsetting **Reversal Journal Vouchers** (`reverse_tnx = 1`).
-- **Maker-Checker Transition:** Transition from `Draft` to `Posted` requires approval from an independent `FINANCE_CHECKER` with strict `CHECK (created_by_id != approved_by_id)` enforcement.
 
 #### 5.12.3 Gateway Settlement & Bank Reconciliation Workflow
 
@@ -581,16 +621,17 @@ All 43 tables from `porasun1_course.sql` are mapped across 7 normalized Django a
   - Upgrades all monetary fields from vulnerable `decimal(8,2)` to overflow-proof `NUMERIC(14,2)`.
   - Normalizes JSON metadata and timestamps into PostgreSQL native `JSONB` and `TIMESTAMPTZ`.
 - **Validation:** Automated row count comparison and cryptographic SHA256 checksum hashing across all 43 tables before and after import.
-- **Cutover & Rollback:** The legacy MySQL database is retained in read-only backup mode for 30 days post-launch. In the event of an unresolvable defect during cutover, traffic routes back to the read-only legacy platform via DNS switch.
+- **Point-of-No-Return Cutover Protocol:** The legacy MySQL database is retained in read-only backup mode. Once the first live paid transaction or live exam submission occurs on the new system, Point-of-No-Return is locked; blind rollback to legacy MySQL is strictly prohibited to prevent data loss. Any post-launch emergency is resolved via container rollbacks, hotfixes, or read replicas.
+- **301 SEO Permanent Redirects:** Next.js and Traefik edge proxy enforce HTTP 301 Permanent Redirects from legacy course and catalog URLs (e.g. `/course_details.php?id=123`, `/view_course/slug`) to modern `/courses/{slug}` routes, protecting organic search equity.
 
-#### 8.1.2 Progressive Shadow Authentication (Password Migration)
-- Legacy users are hashed using legacy algorithms (MD5 / SHA1 / phpass) that cannot be directly converted to modern Argon2id hashes offline without knowing plain text passwords.
+#### 8.1.2 Progressive Shadow Authentication & Bulk Pre-Cutover Argon2id Hash Wrapping
+- **Bulk Pre-Cutover Argon2id Wrapping:** At cutover, an automated ETL query wraps all legacy MD5/SHA1 hashes as `Argon2id(legacy_md5_hash)`. This eliminates raw weak hashes from the database even for dormant users who never log in.
 - **Shadow Auth Login Protocol:**
   1. Student enters mobile/email and password at login.
-  2. If the user record already has an `Argon2id` hash, authenticate normally.
-  3. If the user record has a legacy hash:
-     - Verify plain text against legacy hash algorithm.
-     - Upon successful verification, immediately rehash password using modern `Argon2id`, update `users.password`, and set `legacy_password_migrated = TRUE`.
+  2. If the user record already has a single-layer `Argon2id` hash, authenticate normally.
+  3. If the user record has a wrapped legacy hash:
+     - Verify `Argon2id(MD5(raw_password))` matches the stored hash.
+     - Upon successful verification, immediately upgrade the password to single-layer modern `Argon2id(raw_password)`, update `users.password`, and set `legacy_password_migrated = TRUE`.
      - Return authenticated JWT session seamlessly.
   4. If verification fails, return standard `HTTP 401 Unauthorized` without revealing hash migration status.
 
@@ -668,7 +709,7 @@ erDiagram
 | **Security & Auth** | OWASP Top 10 compliance; strict CSRF, XSS, and SQLi protection. | Argon2id password hashing, HttpOnly cookies, parameterized ORM. |
 | **DRM Robustness** | Zero-click redirection, context menu blocked, DOM RAM wipe on print. | Pointer-events shield, JS event interceptors, tokenized HLS segments. |
 | **Financial Integrity** | $\sum \text{Debit} \equiv \sum \text{Credit}$; Zero clearing account leakages. | Strict DB constraints, transactional services (`transaction.atomic()`), `NUMERIC(14,2)`. |
-| **System Availability** | 99.9% uptime. | Dockerized micro-services managed by Coolify, automated DB WAL backups. |
+| **System Availability** | 99.5% uptime (Realistic single-node VPS SLA). RPO = 1 hr (continuous PostgreSQL WAL archiving to R2), RTO = 2 hrs (automated restore drill). | Dockerized micro-services managed by Coolify, automated DB WAL backups. |
 | **Data Integrity** | Zero data loss during legacy migration. | Automated row count comparisons and cryptographic checksum verifications. |
 | **Typography & UX** | Crisp Bangla readability & mathematical rendering. | `Hind Siliguri` font + MathJax 3 (`tex-svg.js`). |
 | **Core Web Vitals** | LCP $\le$ 2.5s, INP $\le$ 200ms, CLS $\le$ 0.1 on 4G mid-range mobile devices. | Next.js 15 Server Components, lazy block components, AVIF/WebP image optimization. |

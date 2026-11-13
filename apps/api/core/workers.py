@@ -33,3 +33,4 @@ class BulkWorkerSettings(BaseWorkerSettings):
     max_jobs = 50
     job_timeout = 300
     functions = []
+

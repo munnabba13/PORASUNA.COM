@@ -38,3 +38,4 @@ def replace_device(request, payload: DeviceSwapRequest):
         "success": True,
         "message": "Device replace endpoint ready"
     }
+

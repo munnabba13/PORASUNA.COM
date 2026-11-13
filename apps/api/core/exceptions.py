@@ -52,3 +52,4 @@ class MakerCheckerViolationException(PorasunaException):
     default_code = "MAKER_CHECKER_VIOLATION"
     default_message = "ভাউচার প্রস্তুতকারক নিজে অনুমোদন করতে পারবেন না।"
     default_status = 403
+

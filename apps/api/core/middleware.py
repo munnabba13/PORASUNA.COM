@@ -62,3 +62,4 @@ class DeviceSlotEnforcementMiddleware(MiddlewareMixin):
                 }, status=403)
 
         return None
+

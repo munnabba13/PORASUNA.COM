@@ -128,9 +128,9 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Redis Caches
+# Redis Caches (Dual Independent Services)
 REDIS_URL_CACHE = os.getenv('REDIS_URL_CACHE', 'redis://127.0.0.1:6379/0')
-REDIS_URL_EXAM = os.getenv('REDIS_URL_EXAM', 'redis://127.0.0.1:6379/1')
+REDIS_URL_EXAM = os.getenv('REDIS_URL_EXAM', 'redis://127.0.0.1:6380/0')
 
 CACHES = {
     'default': {
@@ -151,3 +151,4 @@ CORS_ALLOWED_ORIGINS = [
     ).split(',') if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+

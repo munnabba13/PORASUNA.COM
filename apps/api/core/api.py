@@ -39,3 +39,4 @@ def health_check(request):
 # Register Domain Routers
 from apps.users_auth.api import router as auth_router
 api.add_router("/auth", auth_router, tags=["Authentication & Security"])
+

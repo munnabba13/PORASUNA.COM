@@ -86,3 +86,4 @@ npm run dev
 2. **Maker-Checker Constraint:** Financial vouchers created by `FINANCE_MAKER` require approval by `FINANCE_CHECKER`.
 3. **Double-Entry Balance:** Every transaction strictly enforces $\sum \text{Debit} = \sum \text{Credit}$.
 4. **Bengali Conjunct Preservation:** PDF generation strictly uses WeasyPrint + HarfBuzz + Kalpurush font.
+

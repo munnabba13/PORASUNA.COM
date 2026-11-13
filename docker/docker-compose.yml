@@ -70,11 +70,29 @@ services:
       - porasuna_net
 
   # ----------------------------------------------------------------------------
-  # Redis 7 (DB 0: Cache/Lock, DB 1: Exam Realtime State with noeviction)
+  # Dual Redis 7 Services (Process-Level Policy & Instance Separation)
   # ----------------------------------------------------------------------------
-  redis:
+  redis_cache:
     image: redis:7-alpine
-    container_name: porasuna_redis
+    container_name: porasuna_redis_cache
+    restart: unless-stopped
+    command: >
+      redis-server 
+      --maxmemory 1gb 
+      --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis_exam:
+    image: redis:7-alpine
+    container_name: porasuna_redis_exam
     restart: unless-stopped
     command: >
       redis-server 
@@ -83,9 +101,9 @@ services:
       --maxmemory 2gb 
       --maxmemory-policy noeviction
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
-      - redis_data:/data
+      - redis_exam_data:/data
     networks:
       - porasuna_net
     healthcheck:
@@ -108,7 +126,9 @@ services:
     depends_on:
       pgbouncer:
         condition: service_started
-      redis:
+      redis_cache:
+        condition: service_healthy
+      redis_exam:
         condition: service_healthy
     labels:
       - "traefik.enable=true"
@@ -133,7 +153,8 @@ services:
     environment:
       - ARQ_QUEUE=high_priority
     depends_on:
-      - redis
+      - redis_cache
+      - redis_exam
       - pgbouncer
     networks:
       - porasuna_net
@@ -150,7 +171,8 @@ services:
     environment:
       - ARQ_QUEUE=bulk_evaluation
     depends_on:
-      - redis
+      - redis_cache
+      - redis_exam
       - pgbouncer
     networks:
       - porasuna_net
@@ -176,8 +198,9 @@ services:
 
 volumes:
   postgres_data:
-  redis_data:
+  redis_exam_data:
 
 networks:
   porasuna_net:
     driver: bridge
+

@@ -1,0 +1,183 @@
+version: '3.9'
+
+services:
+  # ----------------------------------------------------------------------------
+  # Traefik Edge Reverse Proxy with SSL Termination
+  # ----------------------------------------------------------------------------
+  traefik:
+    image: traefik:v3.1
+    container_name: porasuna_traefik
+    restart: unless-stopped
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080" # Dashboard
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # PostgreSQL 16 Primary Database
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: porasuna_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-porasuna_db}
+      POSTGRES_USER: ${DB_USER:-porasuna_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-porasuna_secure_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-porasuna_user} -d ${DB_NAME:-porasuna_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # PgBouncer Connection Pooler (Transaction Mode)
+  # ----------------------------------------------------------------------------
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.22.1
+    container_name: porasuna_pgbouncer
+    restart: unless-stopped
+    environment:
+      DB_USER: ${DB_USER:-porasuna_user}
+      DB_PASSWORD: ${DB_PASSWORD:-porasuna_secure_pass}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-porasuna_db}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 50
+    ports:
+      - "6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # Redis 7 (DB 0: Cache/Lock, DB 1: Exam Realtime State with noeviction)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: porasuna_redis
+    restart: unless-stopped
+    command: >
+      redis-server 
+      --appendonly yes 
+      --appendfsync everysec 
+      --maxmemory 2gb 
+      --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # Django Ninja ASGI Backend API
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: ../
+      dockerfile: docker/Dockerfile.api
+    container_name: porasuna_api
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api.rule=Host(`api.porasuna.com`) || PathPrefix(`/api`)"
+      - "traefik.http.routers.api.entrypoints=web"
+      - "traefik.http.services.api.loadbalancer.server.port=8000"
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # ARQ Asynchronous Background Workers (Queue 1: high_priority, Queue 2: bulk_evaluation)
+  # ----------------------------------------------------------------------------
+  worker_priority:
+    build:
+      context: ../
+      dockerfile: docker/Dockerfile.api
+    container_name: porasuna_worker_priority
+    command: python -m arq core.workers.WorkerSettings --burst=false
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - ARQ_QUEUE=high_priority
+    depends_on:
+      - redis
+      - pgbouncer
+    networks:
+      - porasuna_net
+
+  worker_bulk:
+    build:
+      context: ../
+      dockerfile: docker/Dockerfile.api
+    container_name: porasuna_worker_bulk
+    command: python -m arq core.workers.BulkWorkerSettings --burst=false
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - ARQ_QUEUE=bulk_evaluation
+    depends_on:
+      - redis
+      - pgbouncer
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # Next.js 15 Web Frontend
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: ../
+      dockerfile: docker/Dockerfile.web
+    container_name: porasuna_web
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.web.rule=Host(`porasuna.com`) || Host(`localhost`)"
+      - "traefik.http.routers.web.entrypoints=web"
+      - "traefik.http.services.web.loadbalancer.server.port=3000"
+    networks:
+      - porasuna_net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  porasuna_net:
+    driver: bridge

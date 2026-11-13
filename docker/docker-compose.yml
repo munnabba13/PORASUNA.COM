@@ -79,7 +79,7 @@ services:
     command: >
       redis-server 
       --maxmemory 1gb 
-      --maxmemory-policy allkeys-lru
+      --maxmemory-policy volatile-lru
     ports:
       - "6379:6379"
     networks:
@@ -132,7 +132,8 @@ services:
         condition: service_healthy
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.api.rule=Host(`api.porasuna.com`) || PathPrefix(`/api`)"
+      - "traefik.http.routers.api.rule=Host(`api.porasuna.com`) || PathPrefix(`/api/v1`) || PathPrefix(`/admin`) || PathPrefix(`/django-static`)"
+      - "traefik.http.routers.api.priority=10"
       - "traefik.http.routers.api.entrypoints=web"
       - "traefik.http.services.api.loadbalancer.server.port=8000"
     networks:
@@ -191,6 +192,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.web.rule=Host(`porasuna.com`) || Host(`localhost`)"
+      - "traefik.http.routers.web.priority=1"
       - "traefik.http.routers.web.entrypoints=web"
       - "traefik.http.services.web.loadbalancer.server.port=3000"
     networks:

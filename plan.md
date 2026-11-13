@@ -278,10 +278,12 @@ Verify: Open a protected PDF (verify zero copy/print); complete course to genera
    - ব্যাকএন্ডে প্রতিটি পরীক্ষার সমাপ্তি সময় অথরিটেটিভভাবে সংরক্ষিত: `attempt_end_time = start_time + duration_seconds`। ব্যাকএন্ড প্রতি সেভ ও সাবমিশনে সার্ভার টাইমে যাচাই করবে: `current_time <= attempt_end_time + 10s grace`।
    - ক্লায়েন্ট ব্রাউজারের সিস্টেম ঘড়ির বদলে `performance.now()` মোনোটনিক টাইমার এবং প্রতি ৬০ সেকেন্ডে `/api/v1/exams/{id}/time` থেকে রি-সিঙ্ক ব্যবহার করবে।
 2. **ডুয়াল রেডিস ইনস্ট্যান্স ও হাই-স্পিড অটো-সেভ (`redis-exam-state:6380`):**
-   - সাধারণ ক্যাশের (`redis-cache:6379`, `allkeys-lru`) বাইরে স্বাধীন **`redis-exam-state` (Port 6380, `noeviction` + AOF `appendfsync everysec`)** ইনস্ট্যান্স কনফিগার করো।
+   - সাধারণ ক্যাশের (`redis-cache:6379`, `volatile-lru` - যেখানে মেমোরি চাপে সেশন বা রেট-লিমিট ড্রপ না করে শুধু মেয়াদযুক্ত ক্যাশ ইভিক্ট হয়) বাইরে স্বাধীন **`redis-exam-state` (Port 6380, `noeviction` + AOF `appendfsync everysec`)** ইনস্ট্যান্স কনফিগার করো।
    - প্রতি অপশন সিলেকশন সাব-৫ মিলিসেকেন্ডে Redis Hashes-এ সেভ হবে: `HSET exam:{exam_id}:student:{user_id} {question_id} {option_id}`।
-   - **ক্লায়েন্ট IndexedDB বাফার ও সিকোয়েন্স একনলেজমেন্ট (`ack_seq_no`):** প্রতি ক্লিক লোকাল IndexedDB-তে জমা হয়ে ব্যাকএন্ড থেকে কনফার্মেশন রিসিট পেলেই সিঙ্কড মার্ক হবে; অফলাইনে কিউ থাকবে এবং নেটওয়ার্ক ফিরলে অটো-ফ্লাশ হবে।
-   - চূড়ান্ত সাবমিটে ক্লায়েন্ট সম্পূর্ণ উত্তর-ম্যাপ একযোগে পাঠাবে; ডিউরেবল কিউ-তে জমা নিশ্চিত হলেই কেবল **`HTTP 202 Accepted`** রিটার্ন হবে।
+   - **৩-স্তরীয় এক্সাম স্থায়িত্ব ও ডিউরেবিলিটি মডেল (3-Tier Durability):**
+     - Tier 1: লোকাল IndexedDB বাফার সিকোয়েন্স একনলেজমেন্ট (`ack_seq_no`) সহ প্রতি ক্লিক সেভ করে।
+     - Tier 2: ব্যাকএন্ডের `redis-exam-state` স্ট্রিমে পূর্ণ উত্তর-ম্যাপ জমা হওয়ার পরই কেবল ক্লায়েন্টকে **`HTTP 202 Accepted`** রিটার্ন করে (Zero Answer Loss)।
+     - Tier 3: ARQ `bulk_evaluation` ওয়ার্কার ডাটাবেসে `SELECT ... FOR UPDATE` দিয়ে `exam_attempts` রো লক করে খাতা মূল্যায়ন সম্পন্ন করে, যা ডুপ্লিকেট মূল্যায়ন সম্পূর্ণ রোধ করে (Worker Idempotency)।
 3. **আইসোলেটেড প্রায়োরিটি কিউ (ARQ Queue Segregation):**
    - **Queue 1 (`high_priority`):** ওটিপি ও পেমেন্ট কলব্যাক প্রসেস করবে।
    - **Queue 2 (`bulk_evaluation`):** পরীক্ষার ১০,০০০ খাতা মূল্যায়ন করবে, যাতে পরীক্ষার সময় সাধারণ ট্রানজেকশন আটকে না যায়।
@@ -326,19 +328,22 @@ Verify: Confirm P95 answer latency < 50ms, all 10,000 results processed in <= 30
    - `Mode 1 (live_pgw)`: অফিশিয়াল bKash Tokenized Checkout API (`token/grant`, `checkout/create`, `checkout/execute`).
    - `Mode 2 (sandbox_sim)`: লোকাল ডেভেলপার সিমুলেটর মোডাল (`#e2136e`), যা `DJANGO_ENV=production`-এ কঠোরভাবে `HTTP 403 Forbidden` দ্বারা সুরক্ষিত থাকবে।
    - `Mode 3 (manual_trx)`: শিক্ষার্থী সেন্ড মানি করে TrxID সাবমিট করলে `PENDING_VERIFICATION` স্টেটে যাবে এবং মেকার-চেকার অনুমোদনে কার্যকর হবে।
-2. **ট্রিপল-অ্যাক্সিস ডিকাপল্ড স্টেট মেশিন (Order, Payment & Fulfillment FSM):**
-   - `order_status`: `PENDING` → `CONFIRMED` → `PROCESSING` → `COMPLETED` | `CANCELLED`।
-   - `payment_status`: `UNPAID` → `PAYMENT_PROCESSING` → `PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`।
-   - `fulfillment_status`: `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`।
-   - COD পণ্যের ক্ষেত্রে পেমেন্ট `COD_PENDING` থাকা অবস্থাতেই ফুলফিলমেন্ট `SHIPPED` হবে। কুরিয়ার কালেকশন রিকনসাইল হলে পেমেন্ট `PAID` ও ফুলফিলমেন্ট `DELIVERED` হবে।
+2. **ট্রিপল-অ্যাক্সিস ডিকাপল্ড স্টেট মেশিন ও আইটেম-লেভেল এনটাইটেলমেন্ট:**
+   - **Canonical Enums:**
+     - `order_status`: `ORDER_PENDING` → `ORDER_CONFIRMED` → `ORDER_PROCESSING` → `ORDER_COMPLETED` | `ORDER_CANCELLED`।
+     - `payment_status`: `PAYMENT_UNPAID` → `PENDING_VERIFICATION` (Manual TrxID) → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`।
+     - `fulfillment_status`: `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`।
+   - **আইটেম-লেভেল গ্র্যানুলারিটি (Item-Level Entitlement):** একই অর্ডারে ডিজিটাল কোর্স ও ফিজিক্যাল বই থাকলে এনটাইটেলমেন্ট `order_item` লেভেলে নির্ণয় হয়। পার্সেল ফেরত আসলে (`RETURNED_UNDELIVERED`) শুধুমাত্র বইয়ের শিপমেন্ট স্ট্যাটাস বদলায়; ডিজিটাল কোর্সের অ্যাক্সেস সম্পূর্ণ অক্ষুণ্ণ থাকে।
+   - COD পণ্যের ক্ষেত্রে পেমেন্ট `COD_PENDING` থাকা অবস্থাতেই ফুলফিলমেন্ট `SHIPPED` হবে। কুরিয়ার কালেকশন রিকনসাইল হলে পেমেন্ট `PAYMENT_PAID` ও ফুলফিলমেন্ট `DELIVERED` হবে।
    - চেকআউটে `Idempotency-Key: UUID` হেডার এবং `orders_payments.trx_id`-তে PostgreSQL `UNIQUE` কনস্ট্রেইন্ট নিশ্চিত করো।
 3. **ডাবল-এন্ট্রি অ্যাকাউন্টিং ও ডিফার্ড কনস্ট্রেইন্ট ট্রিগার (PostgreSQL Constraint Trigger):**
-   - ভাউচারের মাল্টি-রো সমতা নিশ্চিত করতে PostgreSQL `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED` কার্যকর করো, যা ট্রানজ্যাকশন `COMMIT` হওয়ার মুহূর্তে $\sum \text{Debit} \equiv \sum \text{Credit}$ যাচাই করবে।
+   - **ড্রাফট নমনীয়তা ও ডেফার্ড ভ্যালিডেশন:** ড্রাফট প্রস্তুতকালে (`status = 'DRAFT'`) লাইন আইটেমের সাময়িক অসমতা অনুমোদিত। ভাউচার যখন `POSTED` স্টেটে ট্রানজিশন করে, কেবল তখনই ট্রানজ্যাকশন `COMMIT`-এর মুহূর্তে PostgreSQL `CONSTRAINT TRIGGER trg_check_voucher_balance ... DEFERRABLE INITIALLY DEFERRED` সমতা ($\sum \text{Debit} \equiv \sum \text{Credit}$) যাচাই করে।
+   - **পোস্টেড ভাউচার প্রটেকশন:** `trg_protect_posted_journals` ট্রিগার দিয়ে `POSTED` ভাউচারের যেকোনো রো `UPDATE` বা `DELETE` সম্পূর্ণ নিষিদ্ধ করো (সংশোধন কেবল `reverse_tnx = 1` দিয়ে)।
    - কালেকশন ইভেন্টে (JV-COL): `Debit: bKash Clearing Account ৳৫,০০০`, `Credit: Course Sales Revenue ৳১,৫০০` (৩০%), `Credit: Teacher Payable Liability ৳৩,৫০০` (৭০% - Escrow Pending)।
    - **৪৮ ঘণ্টার এসক্রো হোল্ড ও ডিসপিউট ফ্রিজ:** শিক্ষক ও অ্যাফিলিয়েটের পাওনা বিক্রি হওয়ামাত্র লেজারে জমা হবে, তবে তা **উত্তোলনযোগ্য (Withdrawable) হবে অর্ডারের ৪৮ ঘণ্টা পর (রিফান্ড উইন্ডো অতিক্রান্ত হলে)**। ৪৮ ঘণ্টার মধ্যে রিফান্ড আবেদন জমা পড়লে উক্ত রয়্যালটি স্বয়ংক্রিয়ভাবে `FROZEN_PENDING_DISPUTE` স্টেটে লক হবে।
-4. **কার্ট ও চেকআউট প্রাইস স্ন্যাপশট এবং কুপন ইঞ্জিন (Contra-Revenue `40109000`):**
+4. **কার্ট ও চেকআউট প্রাইস স্ন্যাপশট এবং কুপন লাইফসাইকেল (Contra-Revenue `40109000`):**
    - ইউনিফাইড কার্ট (ডিজিটাল কোর্স + ফিজিক্যাল বই) এবং চেকআউটের মুহূর্তে অপরিবর্তনীয় প্রাইস স্ন্যাপশট (`price_at_purchase`, `discount_applied`, `tax_amount`, `shipping_allocated`) সংরক্ষণ করো।
-   - শতকরা ও ফিক্সড টাকার কুপন ভ্যালিডেশন এণ্ডপয়েন্ট (`/api/v1/orders/coupons/validate`) সহ Redis অ্যাটমিক ডিক্রিমেন্ট (`DECR coupon:{code}:usage_left`)।
+   - **কুপন লাইফসাইকেল:** `RESERVED` (১৫ মিনিট Redis TTL ও অ্যাটমিক লুয়া স্ক্রিপ্ট লিমিট চেক) → `REDEEMED` (`PAYMENT_PAID`-এ ডাটাবেস এন্ট্রি) → `RELEASED` (অর্ডার বাতিল বা টাইমআউটে স্বয়ংক্রিয় আনলক)।
    - ডিসকাউন্টের টাকা সরাসরি সেলস থেকে কেটে গোপন না করে **Sales Discounts & Allowances (40109000)** নামক Contra-Revenue অ্যাকাউন্টে রেকর্ড করো।
 5. **কিস্তি পেমেন্ট সিস্টেম (Installments) ও আনুপাতিক রয়্যালটি:**
    - কোর্স মূল্য $\ge$ ৳৫,০০০ হলে ২-৩ কিস্তির অপশন দাও।
@@ -346,8 +351,11 @@ Verify: Confirm P95 answer latency < 50ms, all 10,000 results processed in <= 30
    - **রয়্যালটি এক্রুয়াল:** সংগৃহীত কিস্তির নগদ প্রাপ্তির অনুপাতে (৭০%) শিক্ষকের পেয়েবল জমা হবে। অনাদায়ী কিস্তি `Accounts Receivable (10211000)` এবং খেলাপিতে `Bad Debt Expense (50180030)`।
 6. **ক্যাশ অন ডেলিভারি (COD), রিটার্ন পার্সেল ও ইনভেন্টরি কস্টিং (FIFO):**
    - Steadfast/Pathao Courier API দিয়ে পার্সেল বুকিং, ট্র্যাকিং ও ডেলিভারি ফি আয় (`40105000`)।
-   - **অডেলিভারকৃত পার্সেল ফেরত (Undelivered RTO):** কুরিয়ার থেকে পার্সেল ফেরত আসলে সংরক্ষিত স্টক সক্রিয় স্টকে ফিরে আসবে (`Reserved Stock → Available Stock`); পূর্বে COGS না হওয়ায় কোনো ভুল COGS রিভার্সাল হবে না। কেবল রিটার্ন কুরিয়ার ফি `Courier Delivery Fee Expense (50180030)`-এ রেকর্ড করো।
-   - **ডেলিভারির পর ফেরত:** বই ডেলিভারির পর ফেরত আসলে ইনভেন্টরি রিস্টোর ও COGS রিভার্সাল (`Debit: Inventory 10300000`, `Credit: COGS 50180025`) করো। ইনভেন্টরি মূল্যায়ন পদ্ধতি FIFO।
+   - **সঠিক সংবিধিবদ্ধ COA খতিয়ান:**
+     - ডেলিভারি সম্পন্ন হলে: `Debit: Accounts Receivable - Courier COD Clearing (10215104)`, `Debit: Cost of Goods Sold - COGS (50110000)`, `Credit: Physical Book Sales Revenue (40104000)`, `Credit: Book Inventory Asset (10300000)`।
+     - **অডেলিভারকৃত পার্সেল ফেরত (Undelivered RTO):** কুরিয়ার থেকে পার্সেল ফেরত আসলে সংরক্ষিত স্টক সক্রিয় স্টকে ফিরে আসবে (`Reserved Stock → Available Stock`); পূর্বে COGS না হওয়ায় কোনো ভুল COGS রিভার্সাল হবে না। কেবল রিটার্ন কুরিয়ার খরচ রেকর্ড হবে: `Debit: Courier Delivery Expense (50180015)`, `Credit: Accounts Payable - Logistics Partner (20101000)`।
+     - **ডেলিভারির পর ফেরত:** গ্রাহক ডেলিভারি নেওয়ার পর বই ফেরত দিলে তবেই COGS রিভার্সাল হবে: `Debit: Book Inventory Asset (10300000)`, `Credit: Cost of Goods Sold - COGS (50110000)`। ইনভেন্টরি মূল্যায়ন পদ্ধতি FIFO।
+   - **Django ASGI vs Sync ORM বাউন্ডারি:** ফিন্যান্স ও পেমেন্ট সার্ভিসগুলো সিঙ্ক্রোনাস ট্রানজ্যাকশনে লিখবে এবং `sync_to_async(thread_sensitive=True)` দিয়ে এএসজিআই এন্ডপয়েন্ট থেকে এক্সিকিউট করবে। PgBouncer পুলিং মোডের কারণে `CONN_MAX_AGE=0` কার্যকর থাকবে।
 7. **বিকাশ ও ব্যাংক স্টেটমেন্ট CSV রিকনসিলিয়েশন (মেকার-চেকার ১-টু-N ব্যাচ):**
    - ফিন্যান্স মেকার CSV আপলোড করলে সিস্টেম `SettlementBatch (Draft)` প্রস্তুত করবে (১টি ব্যাংক ট্রান্সফারে শত শত পেমেন্ট)।
    - ফিন্যান্স চেকার অডিট রিপোর্ট দেখে অনুমোদন করলে তবেই `JV-SET` পোস্ট হবে।
@@ -384,6 +392,7 @@ Verify: Test coupon contra-revenue entry; test installment milestone lock; test 
 1. **শিক্ষার্থী সাবমিশন ফর্ম ও ড্রাইভ মেটাডাটা স্ন্যাপশট (`apps/web/components/exam/StudentDriveSubmission.tsx`):**
    - শিক্ষার্থীরা তাদের লিখিত পরীক্ষার খাতার ছবি বা পিডিএফ গুগল ড্রাইভে তুলে শেয়ার লিঙ্ক সাবমিট করবে।
    - **ড্রাইভ মেটাডাটা স্ন্যাপশট:** ব্যাকএন্ড সাবমিশন সময়ে গুগল ড্রাইভ API কল করে `drive_file_id`, `file_size_bytes`, `mime_type` এবং `modified_time_at_submission` অপরিবর্তনীয়ভাবে সংরক্ষণ করবে। ডেডলাইনের পর এডিট হলে `LATE_EDIT_DISQUALIFIED` ফ্ল্যাগ হবে।
+   - **Cloudflare R2 ব্যাকআপ স্ন্যাপশট:** সাবমিশনের পর ব্যাকগ্রাউন্ড ওয়ার্কার সাথে সাথে ড্রাইভ ফাইলের অপরিবর্তনীয় কপি ডাউনলোড করে **Cloudflare R2 Object Storage**-এ স্থায়ীভাবে সংরক্ষণ করবে (`student-submissions/{submission_id}.pdf`), যাতে শিক্ষার্থী পরবর্তীতে ড্রাইভ ফাইল আনশেয়ার বা মুছে দিলেও শিক্ষকের গ্রেডিং বিঘ্নিত না হয়।
    - **SSRF গার্ড (OWASP Standards):** এক্সটার্নাল URL ভ্যালিডেশনে শুধুমাত্র `drive.google.com` এবং `docs.google.com` অনুমোদিত হবে; লোকালহোস্ট ও প্রাইভেট আইপি (`127.0.0.1`, `169.254.169.254`, RFC 1918) এবং DNS রি-বাইন্ডিং কঠোরভাবে ড্রপ হবে।
 2. **শিক্ষক ও অ্যাডমিন রিভিউ ইন্টারফেস (`apps/web/app/(admin)/submissions/`):**
    - শিক্ষক প্যানেলে শিক্ষার্থীদের জমা দেওয়া ড্রাইভ লিঙ্কের খাতা সরাসরি পাশে প্রিভিউ দেখা যাবে এবং ডানপাশে মার্কস ও মন্তব্য এন্ট্রি দিয়ে সাবমিট করার সুবিধা থাকবে।

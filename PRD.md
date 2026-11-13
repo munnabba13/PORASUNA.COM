@@ -131,7 +131,10 @@ flowchart LR
   - Unified cart supporting mixed product types: Digital Courses, Physical Lecture Notes/Books, and Access Extensions.
   - When physical products are added, delivery address selection and courier option become mandatory.
   - **Immutable Price Snapshot:** At checkout initiation, `order_items` records an unalterable price snapshot (`unit_price_at_purchase`, `coupon_discount_applied`, `tax_amount`, `shipping_fee_allocated`). Subsequent changes to catalog prices or coupon expiration do not alter placed orders.
-  - **Coupon Concurrency Guard:** Uses Redis atomic decrement (`DECR coupon:{code}:usage_left`) to eliminate race conditions during concurrent high-velocity checkouts.
+  - **Coupon Reservation Lifecycle (RESERVED, REDEEMED, RELEASED):**
+    - `RESERVED`: At checkout initiation, system creates a 15-minute temporary hold in Redis (`coupon:reserve:{coupon_code}:{user_id}`). An atomic Redis Lua script checks global/user caps and decrements the reservation counter without database lock contention.
+    - `REDEEMED`: Upon successful payment verification (`PAYMENT_PAID`), the reservation is atomically committed to the persistent database (`orders_coupon_usages`) and the Redis reservation key is cleaned up.
+    - `RELEASED`: If the checkout is abandoned, cancelled (`ORDER_CANCELLED`), or the 15-minute payment window times out, the Redis key expires naturally (or is explicitly deleted), immediately releasing the coupon quota for other students.
 - **Dynamic Coupon & Promotion Engine:**
   - Support Percentage discounts (e.g., 20% off), Fixed discounts (e.g., ৳500 off), First-order promos, Course-specific codes, and Category vouchers.
   - Granular validation rules: `min_order_amount`, `max_discount_cap`, `valid_until`, `max_uses_total`, `max_uses_per_user`.
@@ -258,7 +261,7 @@ flowchart LR
   - **Instant Merit Leaderboard:** `ZADD exam:{exam_id}:leaderboard {final_score} {user_id}`.
   - **Instant Top-100 Extraction:** `ZREVRANGE exam:{exam_id}:leaderboard 0 99 WITHSCORES` (< 1ms execution).
 - **Dual Independent Redis Instances (Process-Level Policy Separation):**
-  - **`redis-cache` (Port 6379, 1GB RAM, `allkeys-lru`):** Dedicated to catalog cache, sessions, and rate-limit buckets. Evicts stale cache upon memory pressure.
+  - **`redis-cache` (Port 6379, 1GB RAM, `volatile-lru`):** Dedicated to catalog cache, session metadata, and rate-limit buckets. Keys with explicit TTLs (catalog/response caches) are evicted under memory pressure, preserving active student sessions and security states.
   - **`redis-exam-state` (Port 6380, 2GB RAM, strict `noeviction` + `appendonly yes` + `appendfsync everysec`):** Dedicated to live exam state, distributed locks, and real-time leaderboards. Data is never evicted automatically. Memory monitored with alert threshold at 85% to prioritize core exam writes.
 - **Automated Negative Marking & Tie-Breaking Engine:**
   - Mathematical Scoring Formula:
@@ -286,6 +289,7 @@ flowchart LR
 - **Student Submission Pipeline & Immutability Snapshot:**
   - Students complete written exam scripts or homework on paper, photograph/scan to PDF, upload to their personal Google Drive, and submit the shareable URL.
   - **Drive Metadata Snapshot:** At submission, the backend calls Google Drive API / URL inspector and permanently records `drive_file_id`, `file_size_bytes`, `mime_type`, and `modified_time_at_submission`. Any post-deadline modification of the file is flagged as disqualified (`LATE_EDIT_DISQUALIFIED`).
+  - **Cloudflare R2 Immutable Submission Archive:** Upon submission, an automated background task downloads and archives an immutable PDF/image snapshot of the student's submission to Cloudflare R2 object storage (`student-submissions/{submission_id}.pdf`). This guarantees uninterrupted teacher evaluation and permanent academic records even if the student subsequently unshares or deletes the Google Drive file.
 - **Server-Side Request Forgery (SSRF) Protection (OWASP Compliant):**
   - Strict host allowlist limited to `drive.google.com` and `docs.google.com`.
   - Rejection of private, internal, and link-local IP addresses (`127.0.0.1`, `localhost`, `::1`, `169.254.169.254` Cloud metadata, RFC 1918 subnets `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
@@ -307,10 +311,11 @@ flowchart LR
 >
 > **Implementation Rule:** The `sandbox_sim` mode MUST be enabled **only** when `DJANGO_ENV=development` or `BKASH_MODE=sandbox` is explicitly set in the server's environment variables. If `DJANGO_ENV=production` is detected, the backend must refuse to load the sandbox simulator route entirely — returning `HTTP 403 Forbidden`. This prevents accidental course unlocking in production via the mock OTP. The frontend remote config (`/api/v1/core/config`) must also suppress the sandbox UI when in production mode.
 - **Decoupled 3-Axis Order, Payment & Fulfillment State Machines:**
-  - **`order_status`:** `PENDING` → `CONFIRMED` → `PROCESSING` → `COMPLETED` | `CANCELLED`.
-  - **`payment_status`:** `UNPAID` → `PAYMENT_PROCESSING` → `PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`.
+  - **`order_status`:** `ORDER_PENDING` → `ORDER_CONFIRMED` → `ORDER_PROCESSING` → `ORDER_COMPLETED` | `ORDER_CANCELLED`.
+  - **`payment_status`:** `PAYMENT_UNPAID` → `PENDING_VERIFICATION` (Manual TrxID) → `PAYMENT_PROCESSING` → `PAYMENT_PAID` | `PARTIALLY_PAID` | `COD_PENDING` | `REFUND_FROZEN` → `REFUNDED` | `PAYMENT_FAILED`.
   - **`fulfillment_status`:** `UNFULFILLED` → `PACKED` → `SHIPPED` → `DELIVERED` | `RETURNED_UNDELIVERED` | `RETURNED_DEFECTIVE`.
-  - **COD Decoupling:** For physical books, shipment occurs while payment is `COD_PENDING`. When courier delivers and collects cash, payment updates to `PAID` and fulfillment updates to `DELIVERED`.
+  - **Item-Level Entitlement Granularity in Mixed Carts:** Entitlement decisions (`can_access`) are evaluated strictly at the `order_item` level rather than order-wide. If a customer purchases a digital course and a physical book in a single order, a returned physical parcel (`RETURNED_UNDELIVERED`) updates logistics status without affecting or revoking access to the digital course.
+  - **COD Decoupling:** For physical books, shipment occurs while payment is `COD_PENDING`. When courier delivers and collects cash, payment updates to `PAYMENT_PAID` and fulfillment updates to `DELIVERED`.
   - Manual Payments: Transitions through `PENDING_VERIFICATION` requiring finance maker review and checker approval.
   - Late Payments: If a gateway callback confirms payment after an order was auto-cancelled due to timeout, the system atomically re-evaluates course availability, creates the paid order, and posts the collection voucher.
 - **Installment (কিস্তি) Proportional Royalty Recognition:**
@@ -321,8 +326,8 @@ flowchart LR
   - Earnings become strictly **"Withdrawable" only after the 48-hour student refund window has expired** (`withdrawable_at = order.paid_at + 48h`).
   - **Dispute Freeze:** If a student files a refund request at any point during the 48-hour window, the associated royalties and commissions transition immediately into `FROZEN_PENDING_DISPUTE` status, preventing automated release until resolved by finance review.
 - **Physical Book Returns & Inventory Costing (FIFO):**
-  - **Undelivered Returned COD Parcels (RTO):** If a parcel is returned undelivered by the courier, warehouse stock is unreserved back to inventory (`Reserved Stock → Available Stock`). **No COGS reversal is posted** because COGS is strictly recognized upon delivery. The return shipping fee is expensed: `Debit: Courier Delivery Fee Expense (50180030)`, `Credit: Accounts Payable - Logistics Partner (20101000)`.
-  - **Delivered Returns / Replacements:** If a customer accepts delivery and subsequently returns a defective copy, inventory is restored and COGS is reversed: `Debit: Physical Book Inventory (10300000)`, `Credit: Cost of Goods Sold (50180025)`. Inventory follows First-In, First-Out (FIFO).
+  - **Undelivered Returned COD Parcels (RTO):** If a parcel is returned undelivered by the courier, warehouse stock is unreserved back to inventory (`Reserved Stock → Available Stock`). **No COGS reversal is posted** because COGS is strictly recognized upon delivery. The return shipping fee is expensed: `Debit: Courier Delivery Expense (50180015)`, `Credit: Accounts Payable - Logistics Partner (20101000)`.
+  - **Delivered Returns / Replacements:** If a customer accepts delivery and subsequently returns a defective copy, inventory is restored and COGS is reversed: `Debit: Physical Book Inventory Asset (10300000)`, `Credit: Cost of Goods Sold - COGS (50110000)`. Inventory follows First-In, First-Out (FIFO).
 - **Payment Idempotency & Double-Charge Protection:**
   - Checkout initiation requires an `Idempotency-Key: UUID` header.
   - Mandatory PostgreSQL `UNIQUE` constraint on `orders_payments.trx_id`. Duplicate webhook or callback attempts return existing order status with `200 OK` without creating duplicate vouchers or double-crediting student enrollments.
@@ -397,9 +402,9 @@ The COA is structured under 5 root account types, modernizing legacy `acc_chart_
    - Operating Expenses: Payment Gateway Fees (`50180005`), Teacher Commission Expense (`50180010`), Courier Delivery Expense (`50180015`), Affiliate Commission Expense (`50180025`), **Bad Debt Expense (`50180030`)**, Server/Cloud Hosting (`50180020`), Ads/Marketing (`50401000`).
 
 #### 5.12.2 Balanced Journal Voucher Engine & Deferred Constraint Trigger
-- **Mathematical Balance Rule:** $\sum \text{Debit} \equiv \sum \text{Credit}$ enforced across multi-row line items at database transaction `COMMIT` via a PostgreSQL **Deferred Constraint Trigger** (`DEFERRABLE INITIALLY DEFERRED`). Unbalanced vouchers cannot be committed.
+- **Draft Voucher Flexibility & Deferred Balance Verification:** Finance makers can draft multi-line vouchers incrementally (`status = 'DRAFT'`). The strict mathematical balance rule ($\sum \text{Debit} \equiv \sum \text{Credit}$) is evaluated via a PostgreSQL **Deferred Constraint Trigger** (`trg_check_voucher_balance AFTER INSERT OR UPDATE ON journal_items DEFERRABLE INITIALLY DEFERRED`) which specifically executes when the parent voucher transitions to `POSTED` (or `APPROVED`) at transaction `COMMIT`. Any discrepancy causes an atomic transaction `ROLLBACK`.
 - **Voucher Lifecycles:** `Draft` → `Submitted` → `Approved` → `Posted`.
-- **Database-Level Immutability & Audit Trail:** Posted journal vouchers **cannot be edited or deleted** via database trigger protection (`trg_protect_posted_journals`). Corrections are executed strictly through offsetting **Reversal Journal Vouchers** (`reverse_tnx = 1`).
+- **Strict Database-Level Immutability Guard:** The `trg_protect_posted_journals` trigger enforces that once a voucher has `status = 'POSTED'`, any `UPDATE` or `DELETE` attempt on `journal_items` or the parent `journal_vouchers` record is blocked with a database exception (`RAISE EXCEPTION 'Cannot modify or delete items of a POSTED voucher'`). Corrections must be made strictly via offsetting **Reversal Journal Vouchers** (`reverse_tnx = 1`).
 - **Maker-Checker Transition:** Transition from `Draft` to `Posted` requires approval from an independent `FINANCE_CHECKER` with strict `CHECK (created_by_id != approved_by_id)` enforcement.
 
 #### 5.12.3 Gateway Settlement & Bank Reconciliation Workflow
@@ -680,7 +685,7 @@ To maintain complete architectural integrity, **Product Rollout Priorities** are
 ```mermaid
 timeline
     title PORASUNA Product Rollout vs Engineering Execution
-    Stage A (Phases 0-2) : Public Discovery : 43-Table DB Migration with NUMERIC(14,2) : Dual-Auth & 2-Device Lock
+    Stage A (Phases 0-2) : Public Discovery & Block CMS (Module 16) : 43-Table DB Migration with NUMERIC(14,2) : Dual-Auth & 2-Device Lock
     Stage B (Phases 3-4) : Hardened Video Player : Live Class Hub : Universal Downloadable Switch : Clean Canvas DRM
     Stage C (Phase 5) : High-Concurrency Exam Engine : Sub-second Redis Leaderboards : OMR Scorecards
     Stage D (Phases 6-7) : Tri-Mode bKash Payments : Gateway Clearing & Full GL : Student Drive Submissions

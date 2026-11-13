@@ -119,7 +119,7 @@ flowchart LR
 
 ---
 
-## 5. Comprehensive Functional Requirements (Modules 1–14)
+## 5. Comprehensive Functional Requirements (Modules 1–16)
 
 ### 5.1 Module 1: Public Discovery, Course Catalog & Commerce
 *Priority: P0 (Must Have)*
@@ -490,6 +490,27 @@ The system generates official financial reports derived dynamically from posted 
   - To eliminate ReportLab's known rendering defects with complex Bengali conjuncts (যুক্তাক্ষর), the platform **standardizes exclusively on WeasyPrint (HTML5/CSS3 + Pango + HarfBuzz)** for all certificates, OMR scorecards, and invoices.
   - Vector PDF output includes anti-tamper guilloche borders, crisp Bengali typography (`Hind Siliguri`), official seals, and verified digital signatures.
 
+### 5.16 Module 16: Dynamic Frontend, Content & Theme Management System (Server-Driven UI & Block CMS)
+*Priority: P0 (Core Block CMS & Dynamic Theming) / P1 (Dynamic Forms & Dashboard Widgets)*
+- **"Dynamic-by-Data, Static-by-Code" Security Boundary:**
+  - Public marketing pages, course discovery grids, seasonal campaign banners, theme tokens (colors/fonts), navigation menus, and form structures are 100% dynamic and configurable via Admin CMS without code deployments.
+  - **Security Invariance:** Security-critical workflows (**Authentication, 2-Device Lock, Payment Processing & Re-queries, Exam Engine Timer & Auto-Save, DRM Canvas Anti-Copy, and Entitlement `can_access`**) remain strictly hardcoded in audited application code and can NEVER be overridden by CMS data.
+- **Server-Driven Block-Based Page Builder:**
+  - Modular block registry supporting: `hero`, `announcement_bar`, `countdown_offer`, `category_tiles`, `course_grid` (faceted), `featured_course`, `exam_cta` (free model tests), `testimonials`, `teacher_showcase`, `faq`, `rich_text` (sanitized with dual server/DOMPurify layers), `stats_counter`, and `app_download`.
+  - **Block Fault Isolation:** A malformed block or schema mismatch fails gracefully (caught by ErrorBoundary, logged to Sentry, and omitted from the render tree) without crashing the rest of the page.
+  - **Immutable Editorial Workflow:** `Draft` → `Signed Preview Token` → `Checker Approval for High-Risk Pages` → `Publish (HMAC-signed webhook revalidating Next.js ISR tags)` → `1-Click Instant Rollback`.
+- **Dynamic Design Tokens & Theming API:**
+  - Admin-configurable CSS tokens (Primary/Secondary bottle green and red palettes, border radiuses, typography scaling) injected server-side into root layout to eliminate Flash of Unstyled Content (FOUC).
+  - Automated WCAG AA color contrast accessibility validation gate blocking publication of inaccessible color combinations.
+- **Dynamic Navigation & Role-Based Dashboard Widgets:**
+  - Navigation headers and footers driven by `ui_menus` with strict internal path and external domain allowlists preventing open-redirect exploits.
+  - Student, Parent, and Instructor dashboards rendered as composite widgets (`continue_learning`, `upcoming_live_classes`, `pending_homework_exams`, `recent_results`, `my_devices`), each streaming data independently via React Suspense.
+- **JSON Schema Dynamic Form Engine:**
+  - Dynamic rendering for student profiles, survey questionnaires, checkout addresses, and the Goal-Based Course Finder (§6.2).
+  - Strict backend re-validation across all dynamic form submissions; login and payment forms remain hardcoded in static code.
+- **Dynamic Localization & UI Strings (`ui_strings`):**
+  - Bundled JSON base strings with admin database overrides merged at runtime (`bn-BD` primary, `en` fallback) with ICU message formatting and Bengali numeral formatting.
+
 ## 6. Signature Innovation Features (Phased Rollout)
 
 ### 6.1 Learning Passport (Priority: P1 — Stage E)
@@ -645,6 +666,10 @@ erDiagram
 | **System Availability** | 99.9% uptime. | Dockerized micro-services managed by Coolify, automated DB WAL backups. |
 | **Data Integrity** | Zero data loss during legacy migration. | Automated row count comparisons and cryptographic checksum verifications. |
 | **Typography & UX** | Crisp Bangla readability & mathematical rendering. | `Hind Siliguri` font + MathJax 3 (`tex-svg.js`). |
+| **Core Web Vitals** | LCP $\le$ 2.5s, INP $\le$ 200ms, CLS $\le$ 0.1 on 4G mid-range mobile devices. | Next.js 15 Server Components, lazy block components, AVIF/WebP image optimization. |
+| **CMS Propagation SLA** | $\le$ 30 seconds from Admin Publish to live CDN/ISR edge availability. | Django HMAC-signed webhook triggering Next.js on-demand `revalidateTag` cache purges. |
+| **CMS Fault Tolerance** | 100% uptime on critical student paths during CMS outages. | Bundled "last-known-good" fallbacks and stale ISR caches; Auth, Payment, and Exam paths completely decoupled from CMS. |
+| **Accessibility (a11y)** | WCAG 2.1 AA compliance across all public and learner pages. | Automated color contrast validation gate blocking inaccessible theme token publishing. |
 
 ---
 
@@ -702,6 +727,7 @@ The PORASUNA platform release will be officially accepted when:
 19. **Courier COD & Inventory:** Physical books book seamlessly via Steadfast/Pathao Courier API, manage Cash on Delivery (COD) clearing, and post COGS & Inventory asset updates.
 20. **Settlement CSV Auto-Reconciliation:** Uploading official bKash/Bank settlement CSV auto-matches TrxIDs and posts reconciling settlement vouchers.
 21. **Granular RBAC, Universal Email Auth & Parent Portal:** All 8 enterprise roles adhere to strict Maker-Checker boundaries; universal Email OR Phone authentication is active across all roles; parents can log in via Email OTP or Phone OTP to monitor children's attendance, scorecards, and invoices.
+22. **Dynamic Frontend & CMS Fault Isolation:** Administrators can modify and publish homepage blocks, announcement banners, menus, and theme colors without developer code deployment; a malformed block never crashes the page; and total CMS outage leaves the core learning, payment, and exam engines fully functional.
 
 ---
 

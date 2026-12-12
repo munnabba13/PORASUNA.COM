@@ -1,0 +1,120 @@
+# PORASUNA Production Caddyfile
+# Coolify Production Gateway: HTTP/3, Security Headers, Multi-Host Support
+
+{
+    email admin@porasuna.com
+    admin off
+}
+
+# Common Reverse Proxy Routes Snippet
+(porasuna_routes) {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://accounts.google.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://porasuna.com https://*.porasuna.com https://challenges.cloudflare.com https://accounts.google.com https://graph.facebook.com https://www.facebook.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com https://www.facebook.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';"
+        -Server
+    }
+
+    # Django ASGI Backend API Routes
+    handle /api/* {
+        reverse_proxy api:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    # Django Static & Media Assets
+    handle /static/* {
+        reverse_proxy api:8000 {
+            header_up Host {host}
+        }
+    }
+
+    handle /media/* {
+        reverse_proxy api:8000 {
+            header_up Host {host}
+        }
+    }
+
+    # Next.js Admin redirect (/admin) & Analytics Dashboard (/admin/analytics)
+    handle /admin {
+        reverse_proxy frontend:3000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    handle /admin/analytics* {
+        reverse_proxy frontend:3000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    # Django Admin (/admin/...)
+    handle /admin/* {
+        reverse_proxy api:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    handle /health/* {
+        reverse_proxy api:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    # Next.js Static Asset Caching
+    handle /_next/static/* {
+        header Cache-Control "public, max-age=31536000, immutable"
+        reverse_proxy frontend:3000
+    }
+
+    # Next.js SSR Web Frontend
+    handle {
+        reverse_proxy frontend:3000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up Host {host}
+        }
+    }
+
+    log {
+        output file /var/log/caddy/access.log {
+            roll_size 50mb
+            roll_keep 10
+        }
+        format json
+    }
+}
+
+# 1. Local & HTTP Gateway (Port 80 for localhost, 127.0.0.1, or local IP)
+:80 {
+    import porasuna_routes
+}
+
+# 2. Redirect www to apex domain in production
+www.porasuna.com {
+    redir https://porasuna.com{uri} permanent
+}
+
+# 3. Production HTTPS Apex Domain
+porasuna.com {
+    import porasuna_routes
+}

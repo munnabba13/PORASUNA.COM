@@ -1,0 +1,191 @@
+services:
+  # ----------------------------------------------------------------------------
+  # 1. PostgreSQL 16 Primary Database (Internal Port 5432)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: porasuna-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-porasuna_db}
+      POSTGRES_USER: ${DB_USER:-porasuna_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-porasuna_secure_pass}
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-porasuna_user} -d ${DB_NAME:-porasuna_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 2. PgBouncer Connection Pooler (Port 6432, Transaction Pooling Mode, Pool 100)
+  # ----------------------------------------------------------------------------
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.22.1
+    container_name: porasuna-pgbouncer
+    restart: unless-stopped
+    environment:
+      DB_USER: ${DB_USER:-porasuna_user}
+      DB_PASSWORD: ${DB_PASSWORD:-porasuna_secure_pass}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-porasuna_db}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 100
+      RESERVE_POOL_SIZE: 20
+    ports:
+      - "6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # 3. Redis Cache Service (Port 6379, Volatile-LRU, 1GB)
+  # ----------------------------------------------------------------------------
+  redis_cache:
+    image: redis:7-alpine
+    container_name: porasuna-redis-cache
+    restart: unless-stopped
+    command: >
+      redis-server
+      --maxmemory 1gb
+      --maxmemory-policy volatile-lru
+    ports:
+      - "6379:6379"
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 4. Redis Exam State Service (Port 6380, Noeviction, Appendonly Yes, AOF Everysec, 2GB)
+  # ----------------------------------------------------------------------------
+  redis_exam:
+    image: redis:7-alpine
+    container_name: porasuna-redis-exam
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 2gb
+      --maxmemory-policy noeviction
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_exam_dev_data:/data
+    networks:
+      - porasuna_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 5. ARQ Worker Service: high_priority Queue
+  # ----------------------------------------------------------------------------
+  worker_high_priority:
+    build:
+      context: ../
+      dockerfile: deploy/Dockerfile.api
+    container_name: porasuna-arq-high-priority
+    command: python -m arq workers.high_priority.WorkerSettings --burst=false
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - ARQ_QUEUE=high_priority
+      - DJANGO_SETTINGS_MODULE=config.settings.dev
+    depends_on:
+      - redis_cache
+      - redis_exam
+      - pgbouncer
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # 6. ARQ Worker Service: bulk_evaluation Queue
+  # ----------------------------------------------------------------------------
+  worker_bulk_eval:
+    build:
+      context: ../
+      dockerfile: deploy/Dockerfile.api
+    container_name: porasuna-arq-bulk-eval
+    command: python -m arq workers.bulk_evaluation.BulkWorkerSettings --burst=false
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      - ARQ_QUEUE=bulk_evaluation
+      - DJANGO_SETTINGS_MODULE=config.settings.dev
+    depends_on:
+      - redis_cache
+      - redis_exam
+      - pgbouncer
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # 7. Django Ninja ASGI API Gateway (Port 8000)
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: ../
+      dockerfile: deploy/Dockerfile.api
+    container_name: porasuna-api
+    restart: unless-stopped
+    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    env_file:
+      - ../.env
+    environment:
+      - DJANGO_SETTINGS_MODULE=config.settings.dev
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis_cache:
+        condition: service_healthy
+      redis_exam:
+        condition: service_healthy
+    networks:
+      - porasuna_net
+
+  # ----------------------------------------------------------------------------
+  # 8. Next.js 15 Web Frontend (Port 3000)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: ../
+      dockerfile: deploy/Dockerfile.web
+    container_name: porasuna-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - ../.env
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+    depends_on:
+      - api
+    networks:
+      - porasuna_net
+
+volumes:
+  postgres_dev_data:
+  redis_exam_dev_data:
+
+networks:
+  porasuna_net:
+    driver: bridge

@@ -1,0 +1,222 @@
+{% extends "admin/index.html" %}
+{% load i18n static %}
+
+{% block content %}
+<div style="margin-bottom: 28px;">
+    <!-- Top Header Bar with Green Trend Icon (Matches Sample "Charts") -->
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 24px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
+        <div style="display: flex; align-items: center; gap: 14px;">
+            <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 10px; color: #059669; display: flex; align-items: center; justify-content: center;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                    <polyline points="17 6 23 6 23 12"></polyline>
+                </svg>
+            </div>
+            <div>
+                <h1 style="font-size: 20px; font-weight: 800; color: #0f172a; margin: 0; line-height: 1.2;">Charts</h1>
+                <p style="font-size: 12px; color: #64748b; margin: 4px 0 0 0; font-weight: 500;">রিয়েল-টাইম প্ল্যাটফর্ম পরিসংখ্যান ও বিজনেস ড্যাশবোর্ড ওভারভিউ</p>
+            </div>
+        </div>
+
+        <div>
+            <a id="porasuna-dashboard-index-link" href="/dashboard" target="_blank" rel="noopener noreferrer" style="background: #0b836c; color: #ffffff; padding: 8px 16px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(11,131,108,0.25);">
+                ফুল-স্ক্রিন ড্যাশবোর্ডে যান ↗
+            </a>
+        </div>
+    </div>
+
+    <!-- 3x3 Grid of 9 High-Contrast Stat Cards -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin-bottom: 24px;" id="porasuna-stats-grid">
+        <!-- 1. Today Order (Deep Emerald #047857) -->
+        <div style="background: linear-gradient(135deg, #065f46, #047857); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(4,120,87,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="6" y="10" width="68" height="46" rx="4" fill="#1E293B" stroke="#0F172A" stroke-width="2.5"/>
+                    <rect x="10" y="14" width="60" height="38" rx="2" fill="#0F172A"/>
+                    <line x1="14" y1="46" x2="66" y2="46" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>
+                    <line x1="14" y1="34" x2="66" y2="34" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>
+                    <path d="M14 42 L26 36 L38 40 L48 24 L58 28 L66 18" stroke="#4ADE80" stroke-width="3" stroke-linecap="round"/>
+                    <path d="M34 56 L30 68 L50 68 L46 56 Z" fill="#334155"/>
+                    <rect x="24" y="68" width="32" height="4" rx="2" fill="#475569"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-today-orders">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Today Order</div>
+            </div>
+        </div>
+
+        <!-- 2. This Week Order (Burnt Amber #B45309) -->
+        <div style="background: linear-gradient(135deg, #b45309, #d97706); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(180,83,9,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="10" width="50" height="52" rx="5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.5"/>
+                    <rect x="8" y="10" width="50" height="15" rx="5" fill="#1E293B"/>
+                    <circle cx="56" cy="54" r="18" fill="#F59E0B" stroke="#1E293B" stroke-width="2.5"/>
+                    <circle cx="56" cy="54" r="14" fill="#FFFFFF"/>
+                    <line x1="56" y1="54" x2="56" y2="44" stroke="#1E293B" stroke-width="2.5" stroke-linecap="round"/>
+                    <line x1="56" y1="54" x2="64" y2="54" stroke="#EF4444" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-week-orders">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">This Week Order</div>
+            </div>
+        </div>
+
+        <!-- 3. This Month Order (Deep Orange-Red #C2410C) -->
+        <div style="background: linear-gradient(135deg, #c2410c, #ea580c); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(194,65,12,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="10" width="50" height="52" rx="5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.5"/>
+                    <rect x="8" y="10" width="50" height="15" rx="5" fill="#1E293B"/>
+                    <circle cx="56" cy="54" r="18" fill="#FF7043" stroke="#1E293B" stroke-width="2.5"/>
+                    <circle cx="56" cy="54" r="14" fill="#FFFFFF"/>
+                    <line x1="56" y1="54" x2="56" y2="44" stroke="#1E293B" stroke-width="2.5" stroke-linecap="round"/>
+                    <line x1="56" y1="54" x2="64" y2="54" stroke="#1E293B" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-month-orders">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">This Month Order</div>
+            </div>
+        </div>
+
+        <!-- 4. Pending (Deep Crimson #BE123C) -->
+        <div style="background: linear-gradient(135deg, #be123c, #e11d48); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(190,18,60,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="38" width="10" height="28" rx="2" fill="#E11D48" stroke="#1E293B" stroke-width="2"/>
+                    <rect x="22" y="28" width="10" height="38" rx="2" fill="#F43F5E" stroke="#1E293B" stroke-width="2"/>
+                    <rect x="36" y="18" width="10" height="48" rx="2" fill="#FB7185" stroke="#1E293B" stroke-width="2"/>
+                    <ellipse cx="60" cy="58" rx="14" ry="5" fill="#FBBF24" stroke="#1E293B" stroke-width="2"/>
+                    <ellipse cx="60" cy="48" rx="14" ry="5" fill="#FCD34D" stroke="#1E293B" stroke-width="2"/>
+                    <ellipse cx="60" cy="38" rx="14" ry="5" fill="#FEF08A" stroke="#1E293B" stroke-width="2"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-pending-orders">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Pending</div>
+            </div>
+        </div>
+
+        <!-- 5. Total Student (Brand Teal #0B836C) -->
+        <div style="background: linear-gradient(135deg, #075e59, #0b836c); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(11,131,108,0.28);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="6" y="10" width="68" height="48" rx="5" fill="#0F766E" stroke="#042F2E" stroke-width="2.5"/>
+                    <rect x="10" y="14" width="60" height="40" rx="3" fill="#134E4A"/>
+                    <rect x="18" y="24" width="8" height="16" rx="1" fill="#2DD4BF"/>
+                    <rect x="34" y="28" width="8" height="14" rx="1" fill="#F43F5E"/>
+                    <rect x="50" y="20" width="8" height="18" rx="1" fill="#2DD4BF"/>
+                    <path d="M34 58 L30 70 L50 70 L46 58 Z" fill="#042F2E"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-total-students">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Total Student</div>
+            </div>
+        </div>
+
+        <!-- 6. Total Instructor (Royal Violet #5B21B6) -->
+        <div style="background: linear-gradient(135deg, #5b21b6, #7c3aed); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(91,33,182,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="10" width="50" height="52" rx="5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.5"/>
+                    <rect x="8" y="10" width="50" height="15" rx="5" fill="#1E293B"/>
+                    <circle cx="56" cy="54" r="18" fill="#7c3aed" stroke="#1E293B" stroke-width="2.5"/>
+                    <circle cx="56" cy="54" r="14" fill="#FFFFFF"/>
+                    <line x1="56" y1="54" x2="56" y2="44" stroke="#1E293B" stroke-width="2.5" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-total-instructors">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Total Instructor</div>
+            </div>
+        </div>
+
+        <!-- 7. Total Free Course (Deep Cyan-Teal #0F766E) -->
+        <div style="background: linear-gradient(135deg, #0f766e, #0d9488); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(15,118,110,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="10" width="50" height="52" rx="5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.5"/>
+                    <rect x="8" y="10" width="50" height="15" rx="5" fill="#1E293B"/>
+                    <circle cx="56" cy="54" r="18" fill="#0d9488" stroke="#1E293B" stroke-width="2.5"/>
+                    <circle cx="56" cy="54" r="14" fill="#FFFFFF"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-free-courses">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Total Free Course</div>
+            </div>
+        </div>
+
+        <!-- 8. Paid Course (Deep Slate Indigo #1E3A8A) -->
+        <div style="background: linear-gradient(135deg, #1e3a8a, #1d4ed8); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(30,58,138,0.25);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="8" y="10" width="50" height="52" rx="5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.5"/>
+                    <rect x="8" y="10" width="50" height="15" rx="5" fill="#1E293B"/>
+                    <circle cx="56" cy="54" r="18" fill="#1d4ed8" stroke="#1E293B" stroke-width="2.5"/>
+                    <circle cx="56" cy="54" r="14" fill="#FFFFFF"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 34px; font-weight: 900; line-height: 1;" id="stat-paid-courses">0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Paid Course</div>
+            </div>
+        </div>
+
+        <!-- 9. Total Amount (Deep Obsidian Pine #0F172A -> #065F46) -->
+        <div style="background: linear-gradient(135deg, #0f172a, #065f46); border-radius: 14px; padding: 20px; color: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(15,23,42,0.28);">
+            <div style="width: 50%; display: flex; justify-content: center;">
+                <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+                    <rect x="6" y="10" width="68" height="48" rx="5" fill="#0F766E" stroke="#042F2E" stroke-width="2.5"/>
+                    <rect x="10" y="14" width="60" height="40" rx="3" fill="#134E4A"/>
+                    <rect x="18" y="24" width="8" height="16" rx="1" fill="#2DD4BF"/>
+                    <rect x="34" y="28" width="8" height="14" rx="1" fill="#F43F5E"/>
+                    <rect x="50" y="20" width="8" height="18" rx="1" fill="#2DD4BF"/>
+                </svg>
+            </div>
+            <div style="width: 50%; text-align: center;">
+                <div style="font-size: 30px; font-weight: 900; line-height: 1;" id="stat-total-amount">৳0</div>
+                <div style="font-size: 13px; font-weight: 600; opacity: 0.95; margin-top: 6px;">Total Amount</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        var idxLink = document.getElementById('porasuna-dashboard-index-link');
+        if (idxLink && window.location.port === '8000') {
+            idxLink.href = window.location.protocol + '//' + window.location.hostname + ':3000/dashboard';
+        }
+    })();
+
+    // Asynchronously update real stats in Django Admin from API using session auth
+    fetch('/api/v1/admin/dashboard/stats', { credentials: 'same-origin' })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+            if (data && data.success && data.data) {
+                var s = data.data;
+                var setEl = function (id, val) {
+                    var el = document.getElementById(id);
+                    if (el) el.innerText = val;
+                };
+                setEl('stat-today-orders', s.today_orders);
+                setEl('stat-week-orders', s.week_orders);
+                setEl('stat-month-orders', s.month_orders);
+                setEl('stat-pending-orders', s.pending_orders);
+                setEl('stat-total-students', s.total_students);
+                setEl('stat-total-instructors', s.total_instructors);
+                setEl('stat-free-courses', s.total_free_courses);
+                setEl('stat-paid-courses', s.paid_courses);
+                setEl('stat-total-amount', '৳' + Number(s.total_amount || 0).toLocaleString());
+            }
+        })
+        .catch(function (err) { console.log('Stats background load note:', err); });
+</script>
+
+{{ block.super }}
+{% endblock %}

@@ -3,10 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "predev": "node -e \"const fs=require('fs'); if(fs.existsSync('.next/BUILD_ID')) fs.rmSync('.next',{recursive:true,force:true});\"",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:unit": "node --test --import ./tests/register-alias.mjs tests/payment-logic.test.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "next": "^15.1.0",

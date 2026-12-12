@@ -1,0 +1,96 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{{ title }} | PORASUNA সেন্ট্রাল কন্ট্রোল প্যানেল{% endblock %}
+
+{% block branding %}
+<div style="display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 20px;">
+    <div style="display: flex; align-items: center; gap: 12px;">
+        <span style="font-size: 20px; font-weight: 900; letter-spacing: 1px; color: #34d399;">PORASUNA</span>
+        <span style="font-size: 13px; font-weight: 600; color: #cbd5e1; border-left: 1px solid #334155; padding-left: 12px;">সেন্ট্রাল কন্ট্রোল প্যানেল</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px;">
+        <a id="porasuna-dashboard-header-link" href="/dashboard" target="_blank" rel="noopener noreferrer" style="background: linear-gradient(135deg, #0b836c, #075e59); color: #ffffff; padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 4px 12px rgba(11,131,108,0.3); transition: all 0.2s ease;">
+            📊 ভিজ্যুয়াল গ্রাফিক ড্যাশবোর্ড খুলুন (/dashboard) ↗
+        </a>
+    </div>
+</div>
+<script>
+    (function () {
+        var el = document.getElementById('porasuna-dashboard-header-link');
+        if (el && window.location.port === '8000') {
+            el.href = window.location.protocol + '//' + window.location.hostname + ':3000/dashboard';
+        }
+    })();
+</script>
+{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    /* Modern Dashboard Styling for Django Admin (Porasuna Brand Teal) */
+    :root {
+        --primary: #0b836c;
+        --secondary: #075e59;
+        --accent: #0b836c;
+    }
+    #header {
+        background: #062a24 !important;
+        border-bottom: 1px solid #0d4a40 !important;
+        padding: 12px 24px !important;
+    }
+    #user-tools {
+        font-size: 12px !important;
+        color: #cbd5e1 !important;
+    }
+    #user-tools a {
+        color: #5eead4 !important;
+        font-weight: 600 !important;
+    }
+    div.breadcrumbs {
+        background: #0f3a33 !important;
+        color: #e2e8f0 !important;
+        padding: 10px 24px !important;
+        font-size: 12px !important;
+    }
+    div.breadcrumbs a {
+        color: #5eead4 !important;
+    }
+    /* Buttons */
+    .button, input[type=submit], input[type=button], .submit-row input, a.button {
+        background: #0b836c !important;
+        border-radius: 8px !important;
+        padding: 8px 16px !important;
+        font-weight: 600 !important;
+        border: none !important;
+        transition: all 0.2s ease !important;
+    }
+    .button:hover, input[type=submit]:hover {
+        background: #075e59 !important;
+        box-shadow: 0 4px 12px rgba(11,131,108,0.3) !important;
+    }
+    /* Tables */
+    #changelist table {
+        border-radius: 12px !important;
+        overflow: hidden !important;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.05) !important;
+        border: 1px solid #e2e8f0 !important;
+    }
+    #changelist table thead th {
+        background: #f8fafc !important;
+        color: #475569 !important;
+        font-weight: 700 !important;
+        text-transform: uppercase !important;
+        font-size: 11px !important;
+        letter-spacing: 0.5px !important;
+    }
+    /* Modules */
+    .module h2, .module caption, .inline-group h2 {
+        background: #0f172a !important;
+        border-radius: 8px 8px 0 0 !important;
+        color: #f8fafc !important;
+        font-weight: 700 !important;
+        font-size: 13px !important;
+    }
+</style>
+{% endblock %}

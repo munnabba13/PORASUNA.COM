@@ -3,20 +3,145 @@
 @tailwind utilities;
 
 :root {
+  --font-hind-siliguri: "Hind Siliguri", "Noto Sans Bengali", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --background: #f8fafc;
   --foreground: #0f172a;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #090d16;
-    --foreground: #f1f5f9;
-  }
+  --brand: #0b836c;
+  --brand-hover: #075E59;
 }
 
 body {
+  font-family: var(--font-hind-siliguri);
   color: var(--foreground);
   background: var(--background);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
+
+/* DRM PDF & HTML E-Book Security & Anti-Print Screen Rules */
+@media print {
+  /* Hide secure protected canvas & html reader ONLY (outside iframe so Paged.js never unwraps it) */
+  body.drm-blackout-active main,
+  body.drm-blackout-active canvas,
+  body.drm-blackout-active iframe,
+  .reader-secure-viewport canvas,
+  .reader-secure-viewport iframe,
+  .reader-secure-content[data-drm-protected="true"],
+  .reader-secure-content[data-drm-protected="true"] canvas,
+  .reader-secure-content[data-drm-protected="true"] iframe,
+  [id^="pdf-page-"] {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  /* Universal Clean Print Styles for Reports, Invoices, Financial Statements & Orders */
+  aside,
+  header:not(.print-header),
+  nav,
+  .no-print,
+  button,
+  .fixed,
+  footer {
+    display: none !important;
+  }
+
+  body, html {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+  }
+
+  .print-container,
+  main,
+  [role="main"],
+  table {
+    visibility: visible !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .print-container,
+  main,
+  [role="main"] {
+    display: block !important;
+  }
+
+  .print-grid-2 {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .print-grid-4 {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+
+  table {
+    display: table !important;
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  tr {
+    page-break-inside: avoid !important;
+  }
+
+  td, th {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+}
+
+body.drm-blackout-active main,
+body.drm-blackout-active canvas,
+body.drm-blackout-active iframe,
+body.drm-blackout-active [id^="pdf-page-"],
+body.drm-blackout-active .reader-secure-content {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  filter: blur(80px) !important;
+}
+
+body.drm-blackout-active #porasuna-drm-curtain {
+  display: flex !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+.reader-secure-content[data-drm-protected="true"],
+.reader-secure-content[data-drm-protected="true"] * {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes porasuna-marquee {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-porasuna-marquee {
+  display: inline-block;
+  white-space: nowrap;
+  animation: porasuna-marquee 18s linear infinite;
+}
+
+.animate-porasuna-marquee:hover {
+  animation-play-state: paused;
+}
+
 

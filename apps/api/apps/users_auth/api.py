@@ -1,41 +1,28 @@
+# -*- coding: utf-8 -*-
 """
-Authentication & Authorization API endpoints for PORASUNA.
-Supports Universal Email OR Phone login, 2-device check, and Parent OTP login.
+apps/users_auth/api.py
+Unified Authentication & Identity Router Facade for PORASUNA.
+Mounts modular routers under apps/users_auth/routers/ and preserves backwards-compatible exports.
 """
 
-from ninja import Router, Schema
-from pydantic import Field
-from typing import Optional, List
+from ninja import Router
+
+from apps.users_auth.routers.shared import *  # noqa: F401, F403
+from apps.users_auth.routers.auth import router as auth_router
+from apps.users_auth.routers.admin_users import router as admin_users_router
+from apps.users_auth.routers.admin_otp import router as admin_otp_router
+from apps.users_auth.routers.admin_devices import router as admin_devices_router
+from apps.users_auth.routers.admin_sessions import router as admin_sessions_router
+from apps.users_auth.routers.admin_resets import router as admin_resets_router
+from apps.users_auth.routers.admin_roles import router as admin_roles_router
+from apps.users_auth.routers.admin_staff_groups import router as admin_staff_groups_router
 
 router = Router()
-
-class LoginRequest(Schema):
-    identifier: str = Field(..., description="Email address or E.164 phone number (+880...)")
-    password: str = Field(..., min_length=8)
-    device_fingerprint: str = Field(..., description="Unique browser/device hardware hash")
-    device_name: Optional[str] = "Chrome on Windows"
-
-class DeviceSwapRequest(Schema):
-    pending_login_token: str
-    target_device_id: str
-
-class ParentLoginRequest(Schema):
-    identifier: str = Field(..., description="Parent email or mobile phone")
-    otp_code: Optional[str] = None
-
-@router.post("/login", summary="Universal Email/Phone Login with 2-Device Verification")
-def login(request, payload: LoginRequest):
-    # Implemented in Phase 2
-    return {
-        "success": True,
-        "message": "Auth endpoint ready for Phase 2 implementation",
-        "identifier": payload.identifier
-    }
-
-@router.post("/device/replace", summary="Replace registered device slot when limit (2) is reached")
-def replace_device(request, payload: DeviceSwapRequest):
-    return {
-        "success": True,
-        "message": "Device replace endpoint ready"
-    }
-
+router.add_router("", auth_router)
+router.add_router("", admin_users_router)
+router.add_router("", admin_otp_router)
+router.add_router("", admin_devices_router)
+router.add_router("", admin_sessions_router)
+router.add_router("", admin_resets_router)
+router.add_router("", admin_roles_router)
+router.add_router("", admin_staff_groups_router)

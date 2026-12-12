@@ -1,0 +1,203 @@
+# [HISTORICAL / SUPERSEDED BY porasuna.com/deploy/docker-compose.prod.yml]
+# This file retains legacy pre-pivot service names (web, redis_cache, redis_exam, arq_worker).
+# Live production orchestration uses porasuna.com/deploy/docker-compose.prod.yml
+# (caddy, frontend, api, worker, pdf-worker, db, redis). See docs/reconstruction/INFRASTRUCTURE_ARCHITECTURE.md.
+# ==============================================================================
+# PORASUNA Production Orchestration (7-Locked Containers Stack)
+# Adheres strictly to Architecture v4.0.0 §5 & PRD v1.0.0 §5.7
+# Containers:
+#   1. caddy: Automatic TLS (Let's Encrypt), HTTP/3 reverse proxy & security headers
+#   2. web: Next.js 15 Node SSR Frontend (Port 3000)
+#   3. api: Django ASGI / Uvicorn 4-Worker Cluster (Port 8000)
+#   4. db: PostgreSQL 16 Alpine Primary Database with persistent volume
+#   5. redis_cache: Redis 7 Alpine with volatile-lru caching policy
+#   6. redis_exam: Redis 7 Alpine with persistent AOF for smart 2-device lock & atomic session/exam operations
+#   7. arq_worker: ARQ background worker for notifications, transactional outbox & Meta CAPI dispatch
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Caddy Reverse Proxy & TLS Gateway (HTTP/3 Enabled)
+  # ----------------------------------------------------------------------------
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: porasuna-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3 QUIC support
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_logs:/var/log/caddy
+    depends_on:
+      - web
+      - api
+    networks:
+      - porasuna_prod_net
+
+  # ----------------------------------------------------------------------------
+  # 2. Next.js 15 Web Frontend (Node SSR)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web.prod
+    container_name: porasuna-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    expose:
+      - "3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-/api/v1}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      porasuna_prod_net:
+        aliases:
+          - web
+          - frontend
+
+  # ----------------------------------------------------------------------------
+  # 3. Django ASGI Gateway (Uvicorn 4-Worker Cluster)
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    image: porasuna-api:latest
+    container_name: porasuna-api
+    restart: unless-stopped
+    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --workers 4 --lifespan off
+    ports:
+      - "8000:8000"
+    expose:
+      - "8000"
+    env_file:
+      - .env.production
+    environment:
+      - DJANGO_SETTINGS_MODULE=config.settings.prod
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis_cache:
+        condition: service_healthy
+      redis_exam:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:8000/api/v1/health || python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - porasuna_prod_net
+
+  # ----------------------------------------------------------------------------
+  # 4. PostgreSQL 16 Alpine Primary Database
+  # ----------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: porasuna-db
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME:-porasuna_prod_db}
+      POSTGRES_USER: ${DB_USER:-porasuna_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-porasuna_hyper_secure_2026}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-porasuna_admin} -d ${DB_NAME:-porasuna_prod_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - porasuna_prod_net
+
+  # ----------------------------------------------------------------------------
+  # 5. Redis Cache (Volatile-LRU In-Memory Cache)
+  # ----------------------------------------------------------------------------
+  redis_cache:
+    image: redis:7-alpine
+    container_name: porasuna-redis-cache
+    restart: always
+    command: >
+      redis-server
+      --maxmemory 2gb
+      --maxmemory-policy volatile-lru
+    volumes:
+      - redis_cache_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - porasuna_prod_net
+
+  # ----------------------------------------------------------------------------
+  # 6. Redis Exam & Session Store (Persistent AOF for Device Lock & Tokens)
+  # ----------------------------------------------------------------------------
+  redis_exam:
+    image: redis:7-alpine
+    container_name: porasuna-redis-exam
+    restart: always
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 2gb
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_exam_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - porasuna_prod_net
+
+  # ----------------------------------------------------------------------------
+  # 7. ARQ Background Task Worker (High Priority, Notifications, CAPI Outbox)
+  # ----------------------------------------------------------------------------
+  arq_worker:
+    image: porasuna-api:latest
+    container_name: porasuna-arq-worker
+    restart: unless-stopped
+    command: python -m arq workers.high_priority.WorkerSettings --burst=false
+    env_file:
+      - .env.production
+    environment:
+      - DJANGO_SETTINGS_MODULE=config.settings.prod
+      - ARQ_QUEUE=high_priority
+    depends_on:
+      api:
+        condition: service_started
+      db:
+        condition: service_healthy
+      redis_cache:
+        condition: service_healthy
+      redis_exam:
+        condition: service_healthy
+    networks:
+      - porasuna_prod_net
+
+volumes:
+  postgres_prod_data:
+  redis_cache_data:
+  redis_exam_data:
+  caddy_data:
+  caddy_config:
+  caddy_logs:
+
+networks:
+  porasuna_prod_net:
+    driver: bridge

@@ -1,88 +1,190 @@
-# Python / Django
+# ==============================================================================
+# PORASUNA Repository .gitignore
+# Stack: Django 5.x/6.x + Django Ninja + Uvicorn + ARQ | Next.js 15 + React 19
+#        PostgreSQL 16 + PgBouncer + Redis 7 | Docker Compose + Caddy
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# A. Python, Django & ARQ Workers
+# ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 *$py.class
+*.pyo
+*.pyd
 *.so
 .Python
-build/
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Packaging & Distribution (anchored to avoid colliding with apps/web/src/lib/)
+/build/
+/dist/
+/apps/api/build/
+/apps/api/dist/
+/lib/
+/lib64/
+/parts/
+/sdist/
+/var/
+/wheels/
+/downloads/
+/eggs/
+/.eggs/
 develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
+pip-wheel-metadata/
 *.egg-info/
 .installed.cfg
 *.egg
 *.manifest
 *.spec
 
-# Virtual Environments
-venv/
-.venv/
-ENV/
-env/
-env.bak/
-venv.bak/
+# Python Testing, Type-Checking, Linting & Coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+nosetests.xml
+coverage.xml
 
-# Django local files
-*.sqlite3
-*.sqlite3-journal
-db.sqlite3
-media/
-staticfiles/
-*.log
+# Django Collected Static Assets
+/apps/api/staticfiles/
 
-# Node.js / Next.js
+# ------------------------------------------------------------------------------
+# B. Next.js 15, React 19, Node.js & Playwright
+# ------------------------------------------------------------------------------
 node_modules/
-.pnp
-.pnp.js
+.next/
+/apps/web/out/
+/apps/web/dist/
+/apps/web/build/
+.turbo/
+.vercel/
+.parcel-cache/
+coverage/
+*.tsbuildinfo
+
+# Yarn / PnP
+.pnp.*
 .yarn/cache
 .yarn/unplugged
 .yarn/build-state.yml
 .yarn/install-state.gz
-.pnp.*
-.next/
-out/
-build/
-dist/
+
+# Package Manager Debug Logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Environment files
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-*.env
-!*.env.example
+# Playwright & E2E Test Artifacts
+playwright-report/
+test-results/
+/apps/web/playwright-report/
+/apps/web/test-results/
+/apps/web/.auth/
 
-# IDE & OS
+# ------------------------------------------------------------------------------
+# C. Environment Variables & Secrets
+# ------------------------------------------------------------------------------
+.env
+.env.*
+*.env
+.env.local
+.env.development
+.env.development.local
+.env.test
+.env.test.local
+.env.production
+.env.production.local
+.env.*.local
+
+# Allow sanitized environment templates at root and in app subdirectories
+!.env.example
+!.env.sample
+!.env.template
+!**/.env.example
+!**/.env.sample
+!**/.env.template
+!*.env.example
+!*.env.sample
+!*.env.template
+
+# PgBouncer credentials & local service account keys
+deploy/userlist.txt
+**/userlist.txt
+*-credentials.json
+service-account*.json
+
+# ------------------------------------------------------------------------------
+# D. Databases, Dumps & Local Data
+# ------------------------------------------------------------------------------
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+db.sqlite3
+/apps/api/db.sqlite3*
+*.sql
+*.dump
+*.bak
+
+# ------------------------------------------------------------------------------
+# E. Private Storage, Uploaded Files & Runtime Media
+#    NOTE: Static source assets (apps/api/assets/, apps/api/apps/users_auth/assets/,
+#          apps/web/public/) and Django app source (apps/api/apps/ebooks/) are
+#          intentionally NOT ignored.
+# ------------------------------------------------------------------------------
+# ServerStorageProvider private vaults (ebook_storage/vault, simulated_drive, payment_qr_vault)
+/apps/api/data/
+
+# Django MEDIA_ROOT (covers, temp_pdf_uploads, user-uploaded receipts/files)
+/apps/api/media/
+
+# ------------------------------------------------------------------------------
+# F. Logs, Temporary Files & Runtime Artifacts
+# ------------------------------------------------------------------------------
+*.log
+logs/
+tmp/
+temp/
+.cache/
+*.pid
+*.seed
+
+# ------------------------------------------------------------------------------
+# G. IDE & Editor Files
+# ------------------------------------------------------------------------------
 .idea/
-.vscode/
+*.iml
+.cursor/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 *.swp
 *.swo
 *~
-.DS_Store
-Thumbs.db
-Desktop.ini
 
-# Testing & Coverage
-.coverage
-.coverage.*
-htmlcov/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Docker
+# ------------------------------------------------------------------------------
+# H. Docker & Local Deployment Overrides
+#    NOTE: Production Dockerfiles, Compose files, Caddyfile, and pgbouncer.ini
+#          remain tracked.
+# ------------------------------------------------------------------------------
+docker-compose.override.yml
 *.local.yml
 
+# ------------------------------------------------------------------------------
+# I. Operating System Files
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+Desktop.ini

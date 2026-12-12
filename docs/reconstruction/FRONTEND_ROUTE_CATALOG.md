@@ -1,0 +1,89 @@
+# PORASUNA — Frontend Next.js Route Catalog (`FRONTEND_ROUTE_CATALOG.md`)
+
+> **Total App Router Files Inspected:** **78** (`page.tsx` & `layout.tsx` under `apps/web/src/app/`)  
+> **Edge Guard:** `apps/web/src/middleware.ts` checks cookie `porasuna_logged_in === "1"` for `/dashboard/:path*`.
+
+---
+
+## 1. All 78 Frontend Routes & Layouts
+
+| Type | Route Path | Source File | Mode | LOC | API Endpoints Invoked (`apiFetch` / `fetch`) |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| `page.tsx` | `/` | `apps/web/src/app/page.tsx` | Client | 1164 | `/categories`, `/combos`, `/ebooks` |
+| `page.tsx` | `/admin` | `apps/web/src/app/admin/page.tsx` | Server / Shared | 5 | — *(delegates to child components)* |
+| `page.tsx` | `/admin/analytics` | `apps/web/src/app/admin/analytics/page.tsx` | Client | 971 | `/admin/analytics/campaigns${qs}`, `/admin/analytics/dashboard${qs}`, `/admin/analytics/events?limit=10`, `/admin/analytics/referrals-coupons${qs}` |
+| `page.tsx` | `/analytics` | `apps/web/src/app/analytics/page.tsx` | Server / Shared | 5 | — *(delegates to child components)* |
+| `page.tsx` | `/books/[slug]` | `apps/web/src/app/books/[slug]/page.tsx` | Server / Shared | 11 | — *(delegates to child components)* |
+| `page.tsx` | `/cart` | `apps/web/src/app/cart/page.tsx` | Client | 798 | `/cart`, `/cart/items/${ebookId}`, `/checkout/create-order`, `/checkout/nagad/create-payment`, `/coupons/apply` |
+| `page.tsx` | `/combos` | `apps/web/src/app/combos/page.tsx` | Client | 278 | `/combos` |
+| `page.tsx` | `/combos/[slug]` | `apps/web/src/app/combos/[slug]/page.tsx` | Client | 968 | `/checkout/combo`, `/checkout/nagad/create-payment`, `/combos/${slug}`, `/coupons/apply` |
+| `layout.tsx` | `/dashboard` | `apps/web/src/app/dashboard/layout.tsx` | Client | 1406 | `/auth/me` |
+| `page.tsx` | `/dashboard` | `apps/web/src/app/dashboard/page.tsx` | Client | 505 | `/admin/dashboard/stats` |
+| `page.tsx` | `/dashboard/ebooks` | `apps/web/src/app/dashboard/ebooks/page.tsx` | Client | 1690 | `/admin/authors`, `/admin/categories`, `/admin/ebooks`, `/admin/ebooks${q.toString() ? `, `/admin/ebooks/${book.id}`, `/admin/ebooks/${book.id}/duplicate` *(+6 more)* |
+| `page.tsx` | `/dashboard/ebooks/authors` | `apps/web/src/app/dashboard/ebooks/authors/page.tsx` | Client | 587 | `/admin/authors`, `/admin/authors${q.toString() ? `, `/admin/authors/${author.id}`, `/admin/authors/${editingAuthor.id}`, `/admin/authors/bulk-action` |
+| `page.tsx` | `/dashboard/ebooks/categories` | `apps/web/src/app/dashboard/ebooks/categories/page.tsx` | Client | 760 | `/admin/categories`, `/admin/categories${q.toString() ? `, `/admin/categories/${cat.id}`, `/admin/categories/${editingCategory.id}`, `/admin/categories/bulk-action` |
+| `page.tsx` | `/dashboard/ebooks/combos` | `apps/web/src/app/dashboard/ebooks/combos/page.tsx` | Client | 1254 | `/admin/combos`, `/admin/combos/${combo.id}`, `/admin/combos/${combo.id}/duplicate`, `/admin/combos/${editingCombo.id}`, `/admin/combos/bulk-action`, `/admin/ebooks` *(+1 more)* |
+| `page.tsx` | `/dashboard/ebooks/entitlements` | `apps/web/src/app/dashboard/ebooks/entitlements/page.tsx` | Client | 736 | `/admin/ebooks`, `/admin/entitlements`, `/admin/entitlements${q.toString() ? `, `/admin/entitlements/${item.id}`, `/admin/entitlements/${item.id}/toggle-download`, `/admin/entitlements/${item.id}/toggle-status` *(+2 more)* |
+| `page.tsx` | `/dashboard/ebooks/files` | `apps/web/src/app/dashboard/ebooks/files/page.tsx` | Client | 850 | `/admin/ebooks`, `/admin/ebooks/${selectedEbookId}/upload`, `/admin/files${q.toString() ? `, `/admin/files/${fileItem.id}`, `/admin/files/bulk-delete`, `/admin/files/link` *(+1 more)* |
+| `page.tsx` | `/dashboard/ebooks/progress` | `apps/web/src/app/dashboard/ebooks/progress/page.tsx` | Client | 509 | `/admin/ebooks`, `/admin/progress${q.toString() ? `, `/admin/progress/${item.id}`, `/admin/progress/bulk-reset` |
+| `page.tsx` | `/dashboard/ebooks/storage` | `apps/web/src/app/dashboard/ebooks/storage/page.tsx` | Client | 581 | `/admin/storage/connections`, `/admin/storage/connections/${conn.id}`, `/admin/storage/connections/${editingConn.id}`, `/admin/storage/connections/test` |
+| `page.tsx` | `/dashboard/finance` | `apps/web/src/app/dashboard/finance/page.tsx` | Client | 971 | `/admin/payments/${encodeURIComponent(tx.payment_id)}/approve`, `/admin/payments/${encodeURIComponent(tx.payment_id)}/recover`, `/admin/payments/bulk-action` |
+| `page.tsx` | `/dashboard/finance/coupons` | `apps/web/src/app/dashboard/finance/coupons/page.tsx` | Client | 323 | `/admin/finance/coupons?${q}` |
+| `page.tsx` | `/dashboard/finance/ledger` | `apps/web/src/app/dashboard/finance/ledger/page.tsx` | Client | 799 | `/admin/finance/currency-rates`, `/admin/finance/journal/adjust`, `/admin/finance/journal?${jParams.toString()}`, `/admin/finance/ledger/backfill`, `/admin/finance/periods`, `/admin/finance/periods/${encodeURIComponent(closeModalPeriod.period_key)}/close` *(+4 more)* |
+| `page.tsx` | `/dashboard/finance/products` | `apps/web/src/app/dashboard/finance/products/page.tsx` | Client | 506 | `/admin/finance/products?${q}` |
+| `page.tsx` | `/dashboard/finance/receiving-numbers` | `apps/web/src/app/dashboard/finance/receiving-numbers/page.tsx` | Client | 1221 | `/admin/finance/receiving-accounts/${selectedAccountId}/transactions?${q}`, `/admin/finance/receiving-accounts?${q}` |
+| `page.tsx` | `/dashboard/finance/reconciliation` | `apps/web/src/app/dashboard/finance/reconciliation/page.tsx` | Client | 930 | `/admin/finance/gateways?${q}`, `/admin/payments/${encodeURIComponent(confirmRejectTx.payment_id)}/reject`, `/admin/payments/${encodeURIComponent(recoverTx.payment_id)}/recover`, `/admin/payments/${encodeURIComponent(tx.payment_id)}/approve`, `/admin/payments/${encodeURIComponent(tx.payment_id)}/query-gateway`, `/admin/payments/bulk-action` |
+| `page.tsx` | `/dashboard/finance/refunds` | `apps/web/src/app/dashboard/finance/refunds/page.tsx` | Client | 443 | `/admin/finance/refunds?${q}`, `/admin/refunds/${encodeURIComponent(row.id)}/${mode}` |
+| `page.tsx` | `/dashboard/finance/revenue` | `apps/web/src/app/dashboard/finance/revenue/page.tsx` | Client | 598 | `/admin/finance/statements?${q}` |
+| `page.tsx` | `/dashboard/frontend` | `apps/web/src/app/dashboard/frontend/page.tsx` | Client | 549 | `/admin/platform-settings`, `/admin/platform-settings/export-bundle`, `/admin/platform-settings/import-bundle`, `/public/settings` |
+| `page.tsx` | `/dashboard/frontend/announcements` | `apps/web/src/app/dashboard/frontend/announcements/page.tsx` | Client | 883 | — *(delegates to child components)* |
+| `page.tsx` | `/dashboard/frontend/ebooks-config` | `apps/web/src/app/dashboard/frontend/ebooks-config/page.tsx` | Client | 529 | — *(delegates to child components)* |
+| `page.tsx` | `/dashboard/frontend/footer` | `apps/web/src/app/dashboard/frontend/footer/page.tsx` | Client | 1254 | — *(delegates to child components)* |
+| `page.tsx` | `/dashboard/frontend/hero` | `apps/web/src/app/dashboard/frontend/hero/page.tsx` | Client | 1810 | `/admin/platform-settings`, `/admin/platform-settings/frontend_hero_slides/history`, `/categories`, `/public/settings` |
+| `page.tsx` | `/dashboard/frontend/payments` | `apps/web/src/app/dashboard/frontend/payments/page.tsx` | Client | 1270 | `/admin/manual-payments/accounts`, `/admin/manual-payments/accounts/${acc.id}/activate`, `/admin/manual-payments/settings`, `/admin/platform-settings`, `/public/settings` |
+| `page.tsx` | `/dashboard/frontend/stats` | `apps/web/src/app/dashboard/frontend/stats/page.tsx` | Client | 967 | `/admin/platform-settings/live-stats-metrics` |
+| `page.tsx` | `/dashboard/marketing` | `apps/web/src/app/dashboard/marketing/page.tsx` | Client | 954 | `/admin/analytics/dashboard`, `/admin/marketing/events`, `/admin/marketing/events/${eventId}`, `/admin/marketing/events/${eventId}/retry`, `/admin/marketing/events/bulk-action`, `/admin/marketing/events/options` *(+1 more)* |
+| `page.tsx` | `/dashboard/marketing/analytics` | `apps/web/src/app/dashboard/marketing/analytics/page.tsx` | Server / Shared | 5 | — *(delegates to child components)* |
+| `page.tsx` | `/dashboard/marketing/campaigns` | `apps/web/src/app/dashboard/marketing/campaigns/page.tsx` | Client | 726 | `/admin/analytics/campaigns`, `/admin/marketing/campaigns`, `/admin/marketing/campaigns/${campaignId}`, `/admin/marketing/campaigns/${editingId}`, `/admin/marketing/campaigns/bulk-action`, `/admin/marketing/campaigns?${q.toString()}` |
+| `page.tsx` | `/dashboard/orders` | `apps/web/src/app/dashboard/orders/page.tsx` | Client | 976 | `/admin/invoices`, `/admin/orders/${orderId}`, `/admin/orders/${orderId}/approve`, `/admin/orders/${orderId}/cancel`, `/admin/orders/${orderId}/refund`, `/admin/orders/bulk-action` *(+1 more)* |
+| `page.tsx` | `/dashboard/orders/commissions` | `apps/web/src/app/dashboard/orders/commissions/page.tsx` | Client | 665 | `/admin/commissions${q.toString() ? `, `/admin/commissions/${adjustModalRec.id}/adjust`, `/admin/partners`, `/admin/payouts${partnerFilter !== `, `/admin/payouts/settle`, `/admin/reports/commissions${partnerFilter !== ` *(+1 more)* |
+| `page.tsx` | `/dashboard/orders/coupon-usages` | `apps/web/src/app/dashboard/orders/coupon-usages/page.tsx` | Client | 474 | `/admin/coupon-usages`, `/admin/coupon-usages${q.toString() ? `, `/admin/coupon-usages/${id}`, `/admin/coupon-usages/options` |
+| `page.tsx` | `/dashboard/orders/coupons` | `apps/web/src/app/dashboard/orders/coupons/page.tsx` | Client | 1020 | `/admin/coupons`, `/admin/coupons${q.toString() ? `, `/admin/coupons/${c.id}/usages`, `/admin/coupons/${editingId}`, `/admin/coupons/${id}`, `/admin/coupons/${id}/toggle` *(+1 more)* |
+| `page.tsx` | `/dashboard/orders/invoices` | `apps/web/src/app/dashboard/orders/invoices/page.tsx` | Client | 591 | `/admin/invoices`, `/admin/invoices${q.toString() ? `, `/admin/invoices/${invoiceId}`, `/admin/invoices/options` |
+| `page.tsx` | `/dashboard/orders/order-items` | `apps/web/src/app/dashboard/orders/order-items/page.tsx` | Client | 519 | `/admin/order-items`, `/admin/order-items${q.toString() ? `, `/admin/order-items/${editingItem.id}`, `/admin/order-items/${id}`, `/admin/order-items/options` |
+| `page.tsx` | `/dashboard/orders/partners` | `apps/web/src/app/dashboard/orders/partners/page.tsx` | Client | 736 | `/admin/partners`, `/admin/partners${q.toString() ? `, `/admin/partners/${editingPartner.id}` |
+| `page.tsx` | `/dashboard/orders/payments` | `apps/web/src/app/dashboard/orders/payments/page.tsx` | Client | 793 | `/admin/orders/${orderId}/refund`, `/admin/payments${q.toString() ? `, `/admin/payments/${id}/approve`, `/admin/payments/${id}/reject`, `/admin/payments/${payment.payment_id}/query-gateway`, `/admin/payments/bulk-action` |
+| `page.tsx` | `/dashboard/orders/refunds` | `apps/web/src/app/dashboard/orders/refunds/page.tsx` | Client | 576 | `/admin/refunds`, `/admin/refunds${q.toString() ? `, `/admin/refunds/${id}`, `/admin/refunds/${id}/approve`, `/admin/refunds/${id}/reject`, `/admin/refunds/options` |
+| `page.tsx` | `/dashboard/orders/reservations` | `apps/web/src/app/dashboard/orders/reservations/page.tsx` | Client | 517 | `/admin/coupon-reservations`, `/admin/coupon-reservations${q}`, `/admin/coupon-reservations/${id}`, `/admin/coupon-reservations/${id}/extend`, `/admin/coupon-reservations/clear-expired`, `/admin/coupon-reservations/options` |
+| `page.tsx` | `/dashboard/settings` | `apps/web/src/app/dashboard/settings/page.tsx` | Client | 873 | `/admin/platform-settings`, `/admin/platform-settings/${deleteTargetId}`, `/admin/platform-settings/${settingId}/history`, `/admin/platform-settings/${settingId}/toggle-public`, `/admin/platform-settings/export-bundle`, `/admin/platform-settings/import-bundle` *(+3 more)* |
+| `page.tsx` | `/dashboard/settings/audit` | `apps/web/src/app/dashboard/settings/audit/page.tsx` | Client | 526 | `/admin/audit-logs/options`, `/admin/audit-logs?${q.toString()}` |
+| `page.tsx` | `/dashboard/settings/health` | `apps/web/src/app/dashboard/settings/health/page.tsx` | Client | 505 | `/admin/system/health`, `/health/ready` |
+| `page.tsx` | `/dashboard/settings/outbox` | `apps/web/src/app/dashboard/settings/outbox/page.tsx` | Client | 892 | `/admin/outbox-events`, `/admin/outbox-events/${confirmAction.id}`, `/admin/outbox-events/${eventId}/dispatch`, `/admin/outbox-events/${eventId}/retry`, `/admin/outbox-events/dispatch-all`, `/admin/outbox-events/options` *(+2 more)* |
+| `page.tsx` | `/dashboard/users` | `apps/web/src/app/dashboard/users/page.tsx` | Client | 1760 | `/admin/groups`, `/admin/roles`, `/admin/users/${userId}/force-logout`, `/admin/users/${userId}/reset-devices`, `/admin/users/bulk-action`, `/admin/users?${params.toString()}` |
+| `page.tsx` | `/dashboard/users/devices` | `apps/web/src/app/dashboard/users/devices/page.tsx` | Client | 1724 | `/admin/devices/${deviceId}`, `/admin/devices/${deviceId}/toggle-active`, `/admin/devices/bulk-action`, `/admin/devices/resolve-conflicts`, `/admin/devices?${q.toString()}`, `/admin/users/${resetTarget.user_id}/reset-devices` |
+| `page.tsx` | `/dashboard/users/groups` | `apps/web/src/app/dashboard/users/groups/page.tsx` | Client | 1730 | `/admin/groups`, `/admin/groups/${cloneTarget.id}/clone`, `/admin/groups/${deleteTarget.id}`, `/admin/groups/${editingGroupId}`, `/admin/groups/bulk-delete`, `/admin/groups/overview` *(+1 more)* |
+| `page.tsx` | `/dashboard/users/otp` | `apps/web/src/app/dashboard/users/otp/page.tsx` | Client | 2432 | `/admin/otp/${log.id}`, `/admin/otp/${log.id}/invalidate`, `/admin/otp/bulk-action`, `/admin/otp/cleanup`, `/admin/otp/logs?${q.toString()}`, `/admin/otp/rate-limit/clear` *(+2 more)* |
+| `page.tsx` | `/dashboard/users/resets` | `apps/web/src/app/dashboard/users/resets/page.tsx` | Client | 1855 | `/admin/otp/send-test`, `/admin/resets/execute`, `/admin/resets/lookup-user${q.toString() ? `, `/admin/resets/policy`, `/admin/resets?${q.toString()}` |
+| `page.tsx` | `/dashboard/users/roles` | `apps/web/src/app/dashboard/users/roles/page.tsx` | Client | 1336 | `/admin/roles`, `/admin/user-roles`, `/admin/user-roles/${revokeTarget.id}`, `/admin/user-roles/bulk-action`, `/admin/user-roles/user-candidates?${q.toString()}`, `/admin/user-roles?${q.toString()}` |
+| `page.tsx` | `/dashboard/users/sessions` | `apps/web/src/app/dashboard/users/sessions/page.tsx` | Client | 2127 | `/admin/sessions/${s.id}`, `/admin/sessions/${s.id}/restore`, `/admin/sessions/${s.id}/revoke`, `/admin/sessions/bulk-action`, `/admin/sessions/cleanup`, `/admin/sessions?${q.toString()}` *(+1 more)* |
+| `page.tsx` | `/dashboard/users/staff` | `apps/web/src/app/dashboard/users/staff/page.tsx` | Client | 1853 | `/admin/staff-profiles`, `/admin/staff-profiles/${deleteTarget.id}?demote_user=${deleteDemoteUser ? `, `/admin/staff-profiles/bulk-action`, `/admin/staff-profiles/candidates${q.toString() ? `, `/admin/staff-profiles?${q.toString()}` |
+| `page.tsx` | `/dashboard/users/system-roles` | `apps/web/src/app/dashboard/users/system-roles/page.tsx` | Client | 1189 | `/admin/roles`, `/admin/roles/${cloneTarget.id}/clone`, `/admin/roles/${deleteTarget.id}`, `/admin/roles/${modalRoleId}`, `/admin/roles?${q.toString()}` |
+| `page.tsx` | `/devices` | `apps/web/src/app/devices/page.tsx` | Client | 469 | `/auth/devices`, `/auth/devices/${device.id}`, `/auth/logout-others`, `/auth/sessions`, `/auth/sessions/${sessId}` |
+| `page.tsx` | `/ebooks` | `apps/web/src/app/ebooks/page.tsx` | Client | 313 | `/categories`, `/ebooks` |
+| `page.tsx` | `/ebooks/[slug]` | `apps/web/src/app/ebooks/[slug]/page.tsx` | Server / Shared | 11 | — *(delegates to child components)* |
+| `page.tsx` | `/forgot-password` | `apps/web/src/app/forgot-password/page.tsx` | Client | 134 | `/auth/forgot-password` |
+| `layout.tsx` | `/layout.tsx` | `apps/web/src/app/layout.tsx` | Server / Shared | 82 | — *(delegates to child components)* |
+| `page.tsx` | `/library` | `apps/web/src/app/library/page.tsx` | Client | 163 | `/library` |
+| `page.tsx` | `/login` | `apps/web/src/app/login/page.tsx` | Server / Shared | 15 | — *(delegates to child components)* |
+| `page.tsx` | `/orders` | `apps/web/src/app/orders/page.tsx` | Client | 505 | `/orders` |
+| `page.tsx` | `/partner/dashboard` | `apps/web/src/app/partner/dashboard/page.tsx` | Client | 354 | `/partner/commissions`, `/partner/overview`, `/partner/payouts` |
+| `page.tsx` | `/pay/callback` | `apps/web/src/app/pay/callback/page.tsx` | Client | 214 | `/checkout/bkash/callback` |
+| `page.tsx` | `/pay/req/[token]` | `apps/web/src/app/pay/req/[token]/page.tsx` | Client | 258 | `/orders/checkout/pay-bkash`, `/pay/req/${encodeURIComponent(token)}` |
+| `page.tsx` | `/read/[id]` | `apps/web/src/app/read/[id]/page.tsx` | Server / Shared | 38 | — *(delegates to child components)* |
+| `page.tsx` | `/reader` | `apps/web/src/app/reader/page.tsx` | Client | 99 | `/ebooks`, `/library` |
+| `page.tsx` | `/reader/[id]` | `apps/web/src/app/reader/[id]/page.tsx` | Server / Shared | 38 | — *(delegates to child components)* |
+| `page.tsx` | `/ref/[code]` | `apps/web/src/app/ref/[code]/page.tsx` | Client | 69 | — *(delegates to child components)* |
+| `page.tsx` | `/register` | `apps/web/src/app/register/page.tsx` | Server / Shared | 15 | — *(delegates to child components)* |
+| `page.tsx` | `/reset-password` | `apps/web/src/app/reset-password/page.tsx` | Client | 281 | `/auth/reset-password` |
+| `page.tsx` | `/verify-reset-otp` | `apps/web/src/app/verify-reset-otp/page.tsx` | Client | 325 | `/auth/resend-reset-otp`, `/auth/verify-reset-otp` |
+| `page.tsx` | `/verify/[id]` | `apps/web/src/app/verify/[id]/page.tsx` | Client | 191 | `/api/v1/certificates/${cert.credential_id}/download`, `/api/v1/verify/${credentialId}` |

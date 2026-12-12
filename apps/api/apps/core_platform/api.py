@@ -696,7 +696,14 @@ def _build_outbox_queryset(
 @router.get("/admin/outbox-events/options", summary="Admin get outbox event types and DB-wide counts")
 def admin_outbox_events_options(request):
     check_capability(request, "settings.system_configuration")
-    event_types = sorted(list(TransactionalOutboxEvent.objects.values_list("event_type", flat=True).distinct()))
+    # Clear Meta.ordering (created_at) so SQL DISTINCT deduplicates event_type properly.
+    event_types = sorted(
+        set(
+            TransactionalOutboxEvent.objects.order_by()
+            .values_list("event_type", flat=True)
+            .distinct()
+        )
+    )
     return build_success_envelope({
         "event_types": event_types,
         "counts": {

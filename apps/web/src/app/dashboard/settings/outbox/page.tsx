@@ -96,7 +96,7 @@ export default function OutboxEventsPage() {
       const res: any = await apiClient.get("/admin/outbox-events/options");
       if (res?.success && res.data) {
         setOptions({
-          event_types: res.data.event_types || [],
+          event_types: Array.from(new Set<string>(res.data.event_types || [])),
           counts: res.data.counts || { total: 0, pending: 0, processing: 0, dispatched: 0, failed: 0 },
         });
       }

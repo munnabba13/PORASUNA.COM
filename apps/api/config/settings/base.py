@@ -187,6 +187,11 @@ SSL_SMS_SID = os.getenv('SSL_SMS_SID', '')
 SSL_SMS_DOMAIN = os.getenv('SSL_SMS_DOMAIN', 'https://smsplus.sslwireless.com')
 GREENWEB_SMS_TOKEN = os.getenv('GREENWEB_SMS_TOKEN', '')
 
+# Android SMS Listener Webhook (Auto-Verify Manual bKash / Nagad Payments)
+SMS_WEBHOOK_SECRET = os.getenv('SMS_WEBHOOK_SECRET', '')
+SMS_AUTO_VERIFY_ENABLED = os.getenv('SMS_AUTO_VERIFY_ENABLED', 'True').lower() in ('true', '1', 'yes')
+SMS_MATCH_REQUIRE_SENDER_PHONE = os.getenv('SMS_MATCH_REQUIRE_SENDER_PHONE', 'False').lower() in ('true', '1', 'yes')
+
 # Email / SMTP Configuration for Live OTP Delivery
 EMAIL_HOST = os.getenv('EMAIL_HOST', '')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))

@@ -20,7 +20,7 @@ from .models import (
     ReferralPartner, ReferralClick, UserReferralAttribution,
     PartnerPayout, CommissionRecord, CommissionAdjustment,
     Account, FinancialPeriod, JournalEntry, JournalLine,
-    SettlementBatch, SettlementStatementRow, RiskAlert,
+    SettlementBatch, SettlementStatementRow, RiskAlert, IncomingSmsPayment,
 )
 from .services import OrderFulfillmentService, CouponService
 
@@ -1099,3 +1099,37 @@ class RiskAlertAdmin(admin.ModelAdmin):
     list_filter = ('alert_type', 'severity', 'status', 'created_at')
     search_fields = ('user__email', 'order__order_number', 'ip_address', 'review_notes')
     readonly_fields = ('id', 'signal_payload', 'created_at', 'reviewed_at')
+
+
+@admin.register(IncomingSmsPayment)
+class IncomingSmsPaymentAdmin(admin.ModelAdmin):
+    list_display = (
+        'provider_badge', 'trx_id', 'amount_display', 'payer_phone',
+        'receiver_number', 'status_badge', 'matched_order', 'created_at',
+    )
+    list_filter = ('status', 'provider', 'created_at')
+    search_fields = ('trx_id', 'payer_phone', 'receiver_number', 'raw_sms', 'matched_order__order_number')
+    readonly_fields = (
+        'id', 'provider', 'sender_id', 'receiver_number', 'trx_id', 'amount',
+        'payer_phone', 'reference_text', 'raw_sms', 'matched_payment', 'matched_order',
+        'matched_at', 'received_at', 'webhook_ip', 'device_id', 'parse_notes', 'created_at',
+    )
+
+    def provider_badge(self, obj):
+        color = '#E2136E' if obj.provider == 'BKASH' else ('#F7941D' if obj.provider == 'NAGAD' else '#64748b')
+        return _render_badge(obj.provider, color)
+    provider_badge.short_description = "প্রোভাইডার"
+
+    def amount_display(self, obj):
+        return _format_bdt(obj.amount)
+    amount_display.short_description = "পরিমাণ"
+
+    def status_badge(self, obj):
+        colors = {
+            'MATCHED': '#16a34a',
+            'UNUSED': '#2563eb',
+            'UNPARSED': '#d97706',
+            'IGNORED': '#64748b',
+        }
+        return _render_badge(obj.status, colors.get(obj.status, '#475569'))
+    status_badge.short_description = "স্ট্যাটাস"

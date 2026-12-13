@@ -4322,6 +4322,332 @@ class PhaseDReliabilityAndAccountingTests(TestCase):
         self.assertEqual(ent.status, "ACTIVE")
 
 
+class SmsPaymentWebhookTestCase(TestCase):
+    """Tests for Android SMS listener webhook security, MFS parsing, and bidirectional auto-matching."""
+
+    WEBHOOK_SECRET = "porasuna_sms_webhook_test_secret_key_2026"
+
+    def setUp(self):
+        from apps.users_auth.models import Role, User, UserRole
+        from apps.users_auth.services import AuthService
+        from apps.ebooks.models import EBook, EBookAuthor, EBookCategory
+
+        cache.clear()
+        self.client = Client()
+        self.admin_role, _ = Role.objects.get_or_create(id="SUPER_ADMIN", defaults={"name": "অ্যাডমিন"})
+        self.customer_role, _ = Role.objects.get_or_create(id="CUSTOMER", defaults={"name": "গ্রাহক"})
+
+        self.admin = User.objects.create_user(
+            email="sms_admin@porasuna.com",
+            phone="+8801710000951",
+            password="StrongPass@2026!",
+            first_name="SMS",
+            last_name="Admin",
+            is_staff=True,
+            is_superuser=True,
+        )
+        UserRole.objects.get_or_create(user=self.admin, role=self.admin_role)
+
+        self.student = User.objects.create_user(
+            email="sms_student@porasuna.com",
+            phone="+8801710000952",
+            password="StrongPass@2026!",
+            first_name="Rahim",
+            last_name="Student",
+        )
+        UserRole.objects.get_or_create(user=self.student, role=self.customer_role)
+
+        self.admin_headers = {
+            "HTTP_AUTHORIZATION": f"Bearer {AuthService.login(identifier=self.admin.email, password='StrongPass@2026!', fingerprint='fp_sms_admin')['access_token']}"
+        }
+        self.student_headers = {
+            "HTTP_AUTHORIZATION": f"Bearer {AuthService.login(identifier=self.student.email, password='StrongPass@2026!', fingerprint='fp_sms_student')['access_token']}"
+        }
+
+        self.cat = EBookCategory.objects.create(name="SMS Cat", slug="sms-test-cat")
+        self.author = EBookAuthor.objects.create(name="SMS Author", slug="sms-test-auth")
+        self.book_500 = EBook.objects.create(
+            title="বিকাশ অটো ভেরিফাই গাইড",
+            slug="bkash-auto-verify-guide",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("500.00"),
+            status="PUBLISHED",
+        )
+        self.book_300 = EBook.objects.create(
+            title="নগদ অটো ভেরিফাই গাইড",
+            slug="nagad-auto-verify-guide",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("300.00"),
+            status="PUBLISHED",
+        )
+        self.book_450 = EBook.objects.create(
+            title="ফিজিক্স প্র্যাকটিস শিট",
+            slug="physics-practice-sheet",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("450.00"),
+            status="PUBLISHED",
+        )
+
+        # Configure personal bKash & personal Nagad receiving accounts
+        self.client.post(
+            "/api/v1/admin/manual-payments/accounts",
+            data=json.dumps({"method": "BKASH", "account_type": "personal", "account_number": "01711000801"}),
+            content_type="application/json",
+            **self.admin_headers,
+        )
+        self.client.post(
+            "/api/v1/admin/manual-payments/accounts",
+            data=json.dumps({"method": "NAGAD", "account_type": "personal", "account_number": "01811000802"}),
+            content_type="application/json",
+            **self.admin_headers,
+        )
+
+    def _post_sms_webhook(self, payload: dict, *, secret: str = None, timestamp: str = None, signature: str = None):
+        import hashlib
+        import hmac as _hmac
+        import time
+
+        body_bytes = json.dumps(payload).encode("utf-8")
+        sec = self.WEBHOOK_SECRET if secret is None else secret
+        ts = str(int(time.time())) if timestamp is None else timestamp
+        if signature is None:
+            signed_bytes = (f"{ts}.".encode("utf-8") + body_bytes) if ts else body_bytes
+            sig = _hmac.new(sec.encode("utf-8"), signed_bytes, hashlib.sha256).hexdigest()
+        else:
+            sig = signature
+
+        headers = {"HTTP_X_SIGNATURE": sig}
+        if ts:
+            headers["HTTP_X_TIMESTAMP"] = ts
+
+        return self.client.post(
+            "/api/v1/webhooks/sms-payment",
+            data=body_bytes,
+            content_type="application/json",
+            **headers,
+        )
+
+    def test_webhook_security_and_outgoing_filtering(self):
+        import time
+        from django.test import override_settings
+        from apps.commerce.models import IncomingSmsPayment
+
+        payload = {
+            "sender_id": "bKash",
+            "body": "You have received Tk 500.00 from 01711223344. Fee Tk 0.00. Balance Tk 1,500.00. TrxID BK11AA22BB",
+        }
+
+        # 1. Fail closed when secret is empty
+        with override_settings(SMS_WEBHOOK_SECRET=""):
+            r_unconf = self._post_sms_webhook(payload, secret="anything")
+            self.assertEqual(r_unconf.status_code, 503)
+            self.assertEqual(r_unconf.json()["error"]["code"], "SMS_WEBHOOK_NOT_CONFIGURED")
+
+        with override_settings(SMS_WEBHOOK_SECRET=self.WEBHOOK_SECRET):
+            # 2. Invalid signature -> 401
+            r_bad_sig = self._post_sms_webhook(payload, signature="deadbeef")
+            self.assertEqual(r_bad_sig.status_code, 401)
+
+            # 3. Stale timestamp (>300s) -> 401
+            stale_ts = str(int(time.time()) - 600)
+            r_stale = self._post_sms_webhook(payload, timestamp=stale_ts)
+            self.assertEqual(r_stale.status_code, 401)
+            self.assertEqual(r_stale.json()["error"]["code"], "STALE_WEBHOOK_TIMESTAMP")
+
+            # 4. Unrelated sender ignored cleanly without DB pollution
+            r_gp = self._post_sms_webhook({"sender_id": "GP", "body": "Your OTP is 123456"})
+            self.assertEqual(r_gp.status_code, 200)
+            self.assertEqual(r_gp.json()["data"]["status"], "IGNORED")
+            self.assertEqual(IncomingSmsPayment.objects.count(), 0)
+
+            # 5. Outgoing Send Money / Cash Out SMS MUST NEVER be stored as incoming payment
+            r_out1 = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "You have sent Tk 500.00 to 01711223344. Fee Tk 5.00. TrxID OUT1234567",
+            })
+            self.assertEqual(r_out1.status_code, 200)
+            self.assertEqual(r_out1.json()["data"]["status"], "IGNORED")
+
+            r_out2 = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "Cash Out Tk 1,000.00 from 01711223344 successful. TrxID OUT9999999",
+            })
+            self.assertEqual(r_out2.status_code, 200)
+            self.assertEqual(r_out2.json()["data"]["status"], "IGNORED")
+            self.assertEqual(IncomingSmsPayment.objects.count(), 0)
+
+            # 6. Unparseable incoming bKash SMS stored as UNPARSED with trx_id=None
+            r_unparsed = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "You have received a surprise bonus message without valid ID.",
+            })
+            self.assertEqual(r_unparsed.status_code, 200)
+            self.assertEqual(r_unparsed.json()["data"]["status"], "UNPARSED")
+            rec = IncomingSmsPayment.objects.get(status="UNPARSED")
+            self.assertIsNone(rec.trx_id)
+
+    def test_bidirectional_auto_matching_and_amount_gateway_guards(self):
+        from django.test import override_settings
+        from apps.commerce.models import IncomingSmsPayment, Invoice, Order, Payment
+        from apps.core_platform.models import AuditLog
+        from apps.ebooks.models import BookEntitlement
+
+        with override_settings(SMS_WEBHOOK_SECRET=self.WEBHOOK_SECRET, SMS_AUTO_VERIFY_ENABLED=True):
+            # --- DIRECTION 1: Customer submits checkout FIRST, bKash SMS arrives SECOND ---
+            CartService.clear_cart(self.student)
+            CartService.add_item(self.student, str(self.book_500.id))
+            r_checkout1 = self.client.post(
+                "/api/v1/checkout/manual",
+                data=json.dumps({
+                    "payment_method": "manual_bkash",
+                    "sender_phone": "01755000111",
+                    "transaction_id": "BKX7788991",
+                }),
+                content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY=f"idemp_sms1_{uuid.uuid4().hex[:10]}",
+                **self.student_headers,
+            )
+            self.assertEqual(r_checkout1.status_code, 200)
+            c1 = r_checkout1.json()["data"]
+            self.assertEqual(c1["order_status"], "PENDING")
+            self.assertFalse(c1["auto_verified"])
+
+            # Now SMS arrives with matching TrxID + amount + bKash provider
+            r_sms1 = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "receiver_number": "01711000801",
+                "device_id": "android_pixel_01",
+                "body": (
+                    "You have received Tk 500.00 from 01755000111. Ref book. "
+                    "Fee Tk 0.00. Balance Tk 2,500.00. TrxID BKX7788991 at 13/12/2026 20:15"
+                ),
+            })
+            self.assertEqual(r_sms1.status_code, 200)
+            s1 = r_sms1.json()["data"]
+            self.assertEqual(s1["status"], "MATCHED")
+            self.assertTrue(s1["matched"])
+            self.assertEqual(s1["order_number"], c1["order_number"])
+
+            order1 = Order.objects.get(id=c1["order_id"])
+            pay1 = Payment.objects.get(payment_id=c1["payment_id"])
+            inv1 = Invoice.objects.get(order=order1)
+            self.assertEqual(order1.order_status, "COMPLETED")
+            self.assertEqual(pay1.status, "SUCCESS")
+            self.assertEqual(inv1.receipt_status, "ISSUED")
+            self.assertTrue(BookEntitlement.objects.filter(user=self.student, ebook=self.book_500, status="ACTIVE").exists())
+            self.assertTrue(AuditLog.objects.filter(action="PAYMENT_AUTO_VERIFIED_SMS", resource_id=str(pay1.id)).exists())
+
+            # Duplicate webhook delivery must be idempotent
+            r_sms1_dup = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "You have received Tk 500.00 from 01755000111. TrxID BKX7788991",
+            })
+            self.assertEqual(r_sms1_dup.status_code, 200)
+            self.assertTrue(r_sms1_dup.json()["data"]["duplicate_sms"])
+            self.assertEqual(r_sms1_dup.json()["data"]["status"], "MATCHED")
+
+            # --- DIRECTION 2: Nagad SMS arrives FIRST (UNUSED), customer submits TrxID SECOND ---
+            r_sms2 = self._post_sms_webhook({
+                "sender_id": "NAGAD",
+                "receiver_number": "01811000802",
+                "body": "Money Received. Amount: Tk 300.00 Sender: 01855000222 Ref: N/A TxnID: NGD8899002 Balance: Tk 900.00",
+            })
+            self.assertEqual(r_sms2.status_code, 200)
+            s2 = r_sms2.json()["data"]
+            self.assertEqual(s2["status"], "UNUSED")
+            self.assertFalse(s2["matched"])
+
+            CartService.clear_cart(self.student)
+            CartService.add_item(self.student, str(self.book_300.id))
+            r_checkout2 = self.client.post(
+                "/api/v1/checkout/manual",
+                data=json.dumps({
+                    "payment_method": "manual_nagad",
+                    "sender_phone": "01855000222",
+                    "transaction_id": "ngd8899002",
+                }),
+                content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY=f"idemp_sms2_{uuid.uuid4().hex[:10]}",
+                **self.student_headers,
+            )
+            self.assertEqual(r_checkout2.status_code, 200)
+            c2 = r_checkout2.json()["data"]
+            self.assertTrue(c2["auto_verified"])
+            self.assertEqual(c2["order_status"], "COMPLETED")
+            self.assertEqual(c2["receipt_status"], "ISSUED")
+            self.assertTrue(BookEntitlement.objects.filter(user=self.student, ebook=self.book_300, status="ACTIVE").exists())
+            sms2_rec = IncomingSmsPayment.objects.get(trx_id="NGD8899002")
+            self.assertEqual(sms2_rec.status, "MATCHED")
+
+            # --- GUARD: Amount mismatch MUST NOT auto-approve ---
+            r_sms_bad_amt = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "You have received Tk 200.00 from 01755000111. TrxID BKUNDERPAID1",
+            })
+            self.assertEqual(r_sms_bad_amt.status_code, 200)
+            self.assertEqual(r_sms_bad_amt.json()["data"]["status"], "UNUSED")
+
+            CartService.clear_cart(self.student)
+            CartService.add_item(self.student, str(self.book_450.id))
+            r_underpaid = self.client.post(
+                "/api/v1/checkout/manual",
+                data=json.dumps({
+                    "payment_method": "manual_bkash",
+                    "sender_phone": "01755000111",
+                    "transaction_id": "BKUNDERPAID1",
+                }),
+                content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY=f"idemp_sms3_{uuid.uuid4().hex[:10]}",
+                **self.student_headers,
+            )
+            self.assertEqual(r_underpaid.status_code, 200)
+            u_data = r_underpaid.json()["data"]
+            self.assertFalse(u_data["auto_verified"])
+            self.assertEqual(u_data["order_status"], "PENDING")
+            self.assertEqual(IncomingSmsPayment.objects.get(trx_id="BKUNDERPAID1").status, "UNUSED")
+            self.assertFalse(BookEntitlement.objects.filter(user=self.student, ebook=self.book_450, status="ACTIVE").exists())
+
+            # --- GUARD: Provider mismatch (bKash SMS vs manual_nagad checkout) MUST NOT auto-approve ---
+            r_sms_wrong_gw = self._post_sms_webhook({
+                "sender_id": "bKash",
+                "body": "You have received Tk 450.00 from 01755000111. TrxID BKCROSSGW01",
+            })
+            self.assertEqual(r_sms_wrong_gw.status_code, 200)
+            self.assertEqual(r_sms_wrong_gw.json()["data"]["status"], "UNUSED")
+
+            CartService.clear_cart(self.student)
+            CartService.add_item(self.student, str(self.book_450.id))
+            r_cross_gw = self.client.post(
+                "/api/v1/checkout/manual",
+                data=json.dumps({
+                    "payment_method": "manual_nagad",
+                    "sender_phone": "01755000111",
+                    "transaction_id": "BKCROSSGW01",
+                }),
+                content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY=f"idemp_sms4_{uuid.uuid4().hex[:10]}",
+                **self.student_headers,
+            )
+            self.assertEqual(r_cross_gw.status_code, 200)
+            self.assertFalse(r_cross_gw.json()["data"]["auto_verified"])
+            self.assertEqual(r_cross_gw.json()["data"]["order_status"], "PENDING")
+            self.assertEqual(IncomingSmsPayment.objects.get(trx_id="BKCROSSGW01").status, "UNUSED")
+
+            # --- ADMIN ENDPOINTS & RBAC ---
+            r_adm_forbidden = self.client.get("/api/v1/admin/sms-payments", **self.student_headers)
+            self.assertEqual(r_adm_forbidden.status_code, 403)
+
+            r_adm_list = self.client.get("/api/v1/admin/sms-payments?status=MATCHED", **self.admin_headers)
+            self.assertEqual(r_adm_list.status_code, 200)
+            self.assertEqual(len(r_adm_list.json()["data"]["records"]), 2)
+            self.assertEqual(r_adm_list.json()["data"]["counts"]["matched"], 2)
+            self.assertEqual(r_adm_list.json()["data"]["counts"]["unused"], 2)
+
+
+
 
 
 

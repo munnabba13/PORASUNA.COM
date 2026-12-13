@@ -1376,3 +1376,67 @@ class RiskAlert(models.Model):
 
     def __str__(self):
         return f"[{self.severity}] {self.alert_type} (score={self.risk_score})"
+
+
+class IncomingSmsPayment(models.Model):
+    """
+    Stores incoming MFS (bKash / Nagad) payment confirmation SMS records pushed
+    by the dedicated Android SMS Listener webhook for automatic TrxID verification.
+    """
+    PROVIDER_CHOICES = [
+        ('BKASH', 'bKash'),
+        ('NAGAD', 'Nagad'),
+        ('UNKNOWN', 'Unknown'),
+    ]
+    STATUS_CHOICES = [
+        ('UNUSED', 'অব্যবহৃত (Unused)'),
+        ('MATCHED', 'ম্যাচড ও অনুমোদিত (Matched)'),
+        ('UNPARSED', 'পার্স ব্যর্থ (Unparsed)'),
+        ('IGNORED', 'উপেক্ষিত (Ignored)'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES, db_index=True)
+    sender_id = models.CharField(max_length=64, blank=True, default='')
+    receiver_number = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    trx_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    payer_phone = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    reference_text = models.CharField(max_length=120, blank=True, default='')
+    raw_sms = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='UNUSED', db_index=True)
+    matched_payment = models.ForeignKey(
+        Payment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='matched_sms_records',
+    )
+    matched_order = models.ForeignKey(
+        Order,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='matched_sms_records',
+    )
+    matched_at = models.DateTimeField(null=True, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True)
+    webhook_ip = models.GenericIPAddressField(null=True, blank=True)
+    device_id = models.CharField(max_length=100, blank=True, default='')
+    parse_notes = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'commerce_incoming_sms_payments'
+        ordering = ['-created_at']
+        verbose_name = 'ইনকামিং এসএমএস পেমেন্ট (Incoming SMS Payment)'
+        verbose_name_plural = 'ইনকামিং এসএমএস পেমেন্টসমূহ (Incoming SMS Payments)'
+        indexes = [
+            models.Index(fields=['status', '-created_at'], name='idx_sms_pay_st_created'),
+            models.Index(fields=['provider', 'trx_id'], name='idx_sms_pay_prov_trx'),
+            models.Index(fields=['payer_phone', '-created_at'], name='idx_sms_pay_phone_created'),
+        ]
+
+    def __str__(self):
+        amt = f"BDT {self.amount}" if self.amount is not None else "N/A"
+        return f"{self.provider} SMS [{self.trx_id or 'UNPARSED'}] ({amt}) - {self.status}"

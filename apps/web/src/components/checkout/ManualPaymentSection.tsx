@@ -18,9 +18,11 @@ import {
   Info,
   Smartphone,
   Hash,
+  BookOpen,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { apiClient } from "@/lib/api-client";
 import {
   getAvailableManualProviders,
   getQrPosterForProvider,
@@ -604,33 +606,94 @@ export function ManualPaymentSuccessCard({
   submission: any;
   catalogHref?: string;
 }) {
+  const [verified, setVerified] = useState<boolean>(
+    Boolean(submission?.auto_verified || submission?.order_status === "COMPLETED")
+  );
+  const [liveReceiptStatus, setLiveReceiptStatus] = useState<string>(
+    submission?.receipt_status || (verified ? "ISSUED" : "PENDING_VERIFICATION")
+  );
+
+  useEffect(() => {
+    const initialDone = Boolean(submission?.auto_verified || submission?.order_status === "COMPLETED");
+    setVerified(initialDone);
+    if (initialDone || !submission?.order_id) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 30; // Poll up to 2 minutes (every 4s) for incoming SMS webhook confirmation
+
+    const timer = setInterval(async () => {
+      attempts += 1;
+      if (cancelled || attempts > maxAttempts) {
+        clearInterval(timer);
+        return;
+      }
+      try {
+        const res: any = await apiClient.get(`/orders/${submission.order_id}`);
+        if (!cancelled && res?.success && res.data?.order_status === "COMPLETED") {
+          setVerified(true);
+          setLiveReceiptStatus("ISSUED");
+          clearInterval(timer);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("cartchange"));
+            window.dispatchEvent(new Event("librarychange"));
+          }
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 4000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [submission?.order_id, submission?.auto_verified, submission?.order_status]);
+
   return (
     <div className="p-6 sm:p-10 text-center border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-3xl max-w-2xl mx-auto space-y-5 animate-in fade-in duration-300">
       <div className="h-16 w-16 bg-emerald-100 dark:bg-emerald-900/50 text-[#07866F] rounded-full flex items-center justify-center mx-auto shadow-md">
         <CheckCircle2 className="h-10 w-10" />
       </div>
 
+      {verified && (
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-xs">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>স্বয়ংক্রিয় SMS ভেরিফিকেশন সম্পন্ন</span>
+        </div>
+      )}
+
       <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-        পেমেন্ট তথ্য সফলভাবে জমা হয়েছে!
+        {verified ? "পেমেন্ট যাচাই সম্পন্ন ও বই আনলক হয়েছে!" : "পেমেন্ট তথ্য সফলভাবে জমা হয়েছে!"}
       </h2>
 
       <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
-        আপনার অর্ডারটি <strong>পেন্ডিং (অ্যাডমিন অনুমোদনের অপেক্ষায়)</strong> রয়েছে। ভেরিফিকেশন সম্পন্ন হলেই আপনার কেনা বই বা কম্বো প্যাকেজ লাইব্রেরিতে আনলক হবে।
+        {verified ? (
+          <>
+            আপনার পেমেন্ট সফলভাবে নিশ্চিত হয়েছে ({liveReceiptStatus})। আপনার কেনা ডিজিটাল ই-বুক এখন <strong>&lsquo;আমার লাইব্রেরি&rsquo;</strong>-তে পড়ার জন্য প্রস্তুত।
+          </>
+        ) : (
+          <>
+            আপনার অর্ডারটি <strong>পেন্ডিং (যাচাইয়ের অপেক্ষায়)</strong> রয়েছে। SMS ভেরিফিকেশন বা অ্যাডমিন অনুমোদন সম্পন্ন হলেই আপনার কেনা বই বা কম্বো প্যাকেজ লাইব্রেরিতে আনলক হবে।
+          </>
+        )}
       </p>
 
-      {/* Post-submission call reminder to 01570263959 */}
-      <div className="max-w-md mx-auto rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-left space-y-2.5">
-        <p className="text-xs font-bold text-amber-950 dark:text-amber-200 leading-relaxed">
-          দ্রুত পেমেন্ট ভেরিফিকেশনের জন্য এখনই আমাদের অফিসিয়াল সাপোর্ট নম্বরে যোগাযোগ করে আপনার Sender Mobile Number ও Transaction ID জানিয়ে দিন:
-        </p>
-        <a
-          href={OFFICIAL_SUPPORT_TEL}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#07866F] hover:bg-[#075E59] text-white font-mono font-black text-sm px-4 py-2.5 transition shadow-xs w-full sm:w-auto"
-        >
-          <PhoneCall className="h-4 w-4" />
-          <span>কল করুন: {OFFICIAL_SUPPORT_CONTACT}</span>
-        </a>
-      </div>
+      {/* Post-submission call reminder to 01570263959 (shown only while pending) */}
+      {!verified && (
+        <div className="max-w-md mx-auto rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4 text-left space-y-2.5">
+          <p className="text-xs font-bold text-amber-950 dark:text-amber-200 leading-relaxed">
+            দ্রুত পেমেন্ট ভেরিফিকেশনের জন্য এখনই আমাদের অফিসিয়াল সাপোর্ট নম্বরে যোগাযোগ করে আপনার Sender Mobile Number ও Transaction ID জানিয়ে দিন:
+          </p>
+          <a
+            href={OFFICIAL_SUPPORT_TEL}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#07866F] hover:bg-[#075E59] text-white font-mono font-black text-sm px-4 py-2.5 transition shadow-xs w-full sm:w-auto"
+          >
+            <PhoneCall className="h-4 w-4" />
+            <span>কল করুন: {OFFICIAL_SUPPORT_CONTACT}</span>
+          </a>
+        </div>
+      )}
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl text-left text-xs space-y-2.5 max-w-md mx-auto shadow-sm">
         {(submission.receipt_number || submission.invoice_number) && (
@@ -692,7 +755,20 @@ export function ManualPaymentSuccessCard({
       </div>
 
       <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-        <Button asChild className="w-full sm:w-auto bg-[#07866F] hover:bg-[#075E59] text-white font-bold">
+        {verified ? (
+          <Button asChild className="w-full sm:w-auto bg-[#07866F] hover:bg-[#075E59] text-white font-bold">
+            <Link href="/library">
+              <BookOpen className="h-4 w-4 mr-1.5" />
+              <span>আমার লাইব্রেরি খুলুন</span>
+              <ArrowRight className="h-4 w-4 ml-1.5" />
+            </Link>
+          </Button>
+        ) : null}
+        <Button
+          asChild
+          variant={verified ? "outline" : "default"}
+          className={verified ? "w-full sm:w-auto" : "w-full sm:w-auto bg-[#07866F] hover:bg-[#075E59] text-white font-bold"}
+        >
           <Link href="/orders">
             <span>অর্ডার হিস্ট্রি দেখুন</span>
             <ArrowRight className="h-4 w-4 ml-1.5" />

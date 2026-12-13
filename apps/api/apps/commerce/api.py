@@ -7,9 +7,10 @@ Reconciled with PRD v1.0.0, Architecture v4.0.0, and API Specification Domain 3.
 
 import os
 import hmac
+import logging
 import uuid
 from decimal import Decimal
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 from django.conf import settings
 from django.core.cache import cache
@@ -42,6 +43,7 @@ from apps.commerce.models import (
     Coupon,
     CouponReservation,
     CouponUsage,
+    IncomingSmsPayment,
     Invoice,
     Refund
 )
@@ -58,6 +60,10 @@ from apps.commerce.services import (
     CouponService,
     BKashPaymentGateway,
     OrderFulfillmentService
+)
+from apps.commerce.sms_webhook import (
+    SmsPaymentMatchingService,
+    verify_sms_webhook_signature,
 )
 from apps.ebooks.models import BookEntitlement, EBook
 
@@ -150,6 +156,14 @@ class ManualPaymentInput(Schema):
     utm_campaign: Optional[str] = None
     ref_code: Optional[str] = None
     visitor_token: Optional[str] = None
+
+
+class SmsPaymentWebhookInput(Schema):
+    sender_id: str
+    body: str
+    receiver_number: Optional[str] = None
+    device_id: Optional[str] = None
+    received_at: Optional[datetime] = None
 
 
 class NagadCheckoutInput(Schema):
@@ -793,6 +807,32 @@ def manual_checkout_endpoint(request, payload: ManualPaymentInput):
             status=400,
         )
 
+    # Direction 2: If matching MFS SMS already arrived before customer submitted TrxID, auto-verify immediately.
+    auto_fulfillment = None
+    try:
+        auto_fulfillment = SmsPaymentMatchingService.try_match_payment_with_unused_sms(
+            payment,
+            request=request,
+        )
+        if auto_fulfillment:
+            order.refresh_from_db()
+            receipt.refresh_from_db()
+    except Exception as auto_err:
+        logging.getLogger(__name__).warning(
+            f"SMS auto-match check failed for payment {payment.payment_id}: {auto_err}"
+        )
+
+    is_auto_verified = bool(auto_fulfillment)
+    response_message = (
+        "আপনার পেমেন্ট SMS-এর মাধ্যমে স্বয়ংক্রিয়ভাবে যাচাই সম্পন্ন হয়েছে এবং ই-বুক অ্যাক্সেস সক্রিয় করা হয়েছে!"
+        if is_auto_verified
+        else (
+            f"আপনার {'মার্চেন্ট মেক পেমেন্ট' if is_merchant else 'পার্সোনাল সেন্ড মানি'} তথ্য সফলভাবে জমা হয়েছে! "
+            f"দ্রুত ভেরিফিকেশনের জন্য এখনই {OFFICIAL_SUPPORT_CONTACT_NUMBER} "
+            "নম্বরে যোগাযোগ করে আপনার Sender Mobile Number ও Transaction ID জানিয়ে দিন।"
+        )
+    )
+
     return build_success_envelope({
         "order_id": str(order.id),
         "order_number": order.order_number,
@@ -814,11 +854,9 @@ def manual_checkout_endpoint(request, payload: ManualPaymentInput):
         "receiving_account_type": active_acc.account_type,
         "support_contact_number": OFFICIAL_SUPPORT_CONTACT_NUMBER,
         "submitted_at": now.isoformat(),
-        "message": (
-            f"আপনার {'মার্চেন্ট মেক পেমেন্ট' if is_merchant else 'পার্সোনাল সেন্ড মানি'} তথ্য সফলভাবে জমা হয়েছে! "
-            f"দ্রুত ভেরিফিকেশনের জন্য এখনই {OFFICIAL_SUPPORT_CONTACT_NUMBER} "
-            "নম্বরে যোগাযোগ করে আপনার Sender Mobile Number ও Transaction ID জানিয়ে দিন।"
-        ),
+        "auto_verified": is_auto_verified,
+        "books_unlocked": auto_fulfillment.get("books_unlocked", []) if auto_fulfillment else [],
+        "message": response_message,
     }, request=request)
 
 
@@ -980,6 +1018,20 @@ def bkash_callback_endpoint(request, payload: BKashCallbackInput):
 
     # Execute and fulfill bKash payment strictly
     res = BKashPaymentGateway.execute_payment(payment_id)
+    return build_success_envelope(res, request=request)
+
+
+@router.post("/webhooks/sms-payment", summary="Ingest signed bKash/Nagad SMS from Android listener for automatic TrxID matching")
+def sms_payment_webhook_endpoint(request, payload: SmsPaymentWebhookInput):
+    verify_sms_webhook_signature(request)
+    res = SmsPaymentMatchingService.ingest_and_match_sms(
+        sender_id=payload.sender_id,
+        raw_sms=payload.body,
+        receiver_number=payload.receiver_number,
+        device_id=payload.device_id,
+        received_at=payload.received_at,
+        request=request,
+    )
     return build_success_envelope(res, request=request)
 
 
@@ -2658,6 +2710,66 @@ def admin_recover_payment_endpoint(request, payment_id: str, payload: Optional[R
         "message": f"পেমেন্ট {p.payment_id} ম্যানুয়াল রিকভারির মাধ্যমে অনুমোদিত হয়েছে এবং অর্ডার সম্পন্ন করা হয়েছে।",
         "fulfillment": fulfillment,
     }, request=request)
+
+
+@router.get("/admin/sms-payments", summary="Admin list incoming Android SMS payment webhook logs")
+def admin_list_sms_payments_endpoint(
+    request,
+    status: Optional[str] = None,
+    provider: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = 100,
+):
+    check_capability(request, "orders.manage_all")
+    qs = IncomingSmsPayment.objects.select_related("matched_payment", "matched_order").order_by("-created_at")
+    if status and status.upper() != "ALL":
+        qs = qs.filter(status=status.upper())
+    if provider and provider.upper() != "ALL":
+        qs = qs.filter(provider=provider.upper())
+    if search and search.strip():
+        q_str = search.strip()
+        qs = qs.filter(
+            models.Q(trx_id__icontains=q_str)
+            | models.Q(payer_phone__icontains=q_str)
+            | models.Q(receiver_number__icontains=q_str)
+            | models.Q(raw_sms__icontains=q_str)
+            | models.Q(matched_order__order_number__icontains=q_str)
+        )
+
+    capped_limit = max(1, min(int(limit or 100), 250))
+    rows = [
+        {
+            "id": str(s.id),
+            "provider": s.provider,
+            "sender_id": s.sender_id,
+            "receiver_number": s.receiver_number,
+            "trx_id": s.trx_id,
+            "amount": str(s.amount) if s.amount is not None else None,
+            "payer_phone": s.payer_phone,
+            "reference_text": s.reference_text,
+            "status": s.status,
+            "matched_order_number": s.matched_order.order_number if s.matched_order else None,
+            "matched_payment_id": s.matched_payment.payment_id if s.matched_payment else None,
+            "matched_at": s.matched_at.isoformat() if s.matched_at else None,
+            "parse_notes": s.parse_notes,
+            "device_id": s.device_id,
+            "created_at": s.created_at.isoformat(),
+        }
+        for s in qs[:capped_limit]
+    ]
+    counts = {
+        "unused": IncomingSmsPayment.objects.filter(status="UNUSED").count(),
+        "matched": IncomingSmsPayment.objects.filter(status="MATCHED").count(),
+        "unparsed": IncomingSmsPayment.objects.filter(status="UNPARSED").count(),
+    }
+    return build_success_envelope({"records": rows, "counts": counts}, request=request)
+
+
+@router.post("/admin/sms-payments/{sms_id}/match", summary="Admin retry matching an unused SMS payment record")
+def admin_retry_sms_payment_match_endpoint(request, sms_id: str):
+    admin = check_capability(request, "orders.manage_all")
+    res = SmsPaymentMatchingService.admin_retry_match(sms_id, actor=admin, request=request)
+    return build_success_envelope(res, request=request)
 
 
 @router.get("/admin/invoices", summary="Admin list invoices and payment receipts")

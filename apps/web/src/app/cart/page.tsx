@@ -238,6 +238,15 @@ export default function CartPage() {
 
         if (res?.success && res.data) {
           checkoutIdempRef.current = "";
+          if (res.data.auto_verified) {
+            setManualSuccess(res.data);
+            setItems([]);
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new Event("cartchange"));
+              window.dispatchEvent(new Event("librarychange"));
+            }
+            return;
+          }
           if (res.data.is_free || res.data.order_status === "COMPLETED") {
             setItems([]);
             if (typeof window !== "undefined") {

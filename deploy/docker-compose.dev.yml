@@ -99,7 +99,7 @@ services:
       context: ../
       dockerfile: deploy/Dockerfile.api
     container_name: porasuna-arq-high-priority
-    command: python -m arq workers.high_priority.WorkerSettings --burst=false
+    command: python -m arq workers.high_priority.WorkerSettings
     restart: unless-stopped
     env_file:
       - ../.env
@@ -121,7 +121,7 @@ services:
       context: ../
       dockerfile: deploy/Dockerfile.api
     container_name: porasuna-arq-bulk-eval
-    command: python -m arq workers.bulk_evaluation.BulkWorkerSettings --burst=false
+    command: python -m arq workers.bulk_evaluation.BulkWorkerSettings
     restart: unless-stopped
     env_file:
       - ../.env

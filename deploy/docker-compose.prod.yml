@@ -104,7 +104,7 @@ services:
     image: porasuna-api:latest
     container_name: porasuna-worker
     restart: unless-stopped
-    command: python -m arq workers.high_priority.WorkerSettings --burst=false
+    command: python -m arq workers.high_priority.WorkerSettings
     env_file:
       - .env.production
     environment:
@@ -130,7 +130,7 @@ services:
     image: porasuna-api:latest
     container_name: porasuna-pdf-worker
     restart: unless-stopped
-    command: python -m arq workers.bulk_evaluation.BulkWorkerSettings --burst=false
+    command: python -m arq workers.bulk_evaluation.BulkWorkerSettings
     env_file:
       - .env.production
     environment:

@@ -3,22 +3,24 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { User, Phone, Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, CheckCircle2, Circle } from "lucide-react";
+import { User, Phone, Mail, Lock, AlertCircle, ArrowRight, Eye, EyeOff, CheckCircle2, Circle, GraduationCap, PenTool, Building2, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient, PorasunaApiError } from "@/lib/api-client";
-import { usePostAuthFlow } from "@/lib/auth-context";
+import { useAuth, usePostAuthFlow } from "@/lib/auth-context";
 import { buildAuthRouteWithParams } from "@/lib/redirect-utils";
 import { getDeviceFingerprint, getDeviceName } from "@/lib/fingerprint";
 import { OTPModal } from "./otp-modal";
 import { DeviceSwapModal } from "./device-swap-modal";
 import { SocialAuthButtons } from "./social-auth-buttons";
 import { PhoneRequiredModal } from "./phone-required-modal";
-import { AuthSplitLayout } from "./auth-split-layout";
+import { AuthSplitLayout, RegisterAccountRole } from "./auth-split-layout";
 
 export function RegisterForm() {
   const router = useRouter();
+  const { commitAuthSession } = useAuth();
   const postAuthRedirect = usePostAuthFlow();
+  const [accountRole, setAccountRole] = useState<RegisterAccountRole>("STUDENT");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -26,6 +28,9 @@ export function RegisterForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [curriculum, setCurriculum] = useState("BANGLA_MEDIUM");
   const [gradeLevel, setGradeLevel] = useState("HSC");
+  const [organizationOrPenName, setOrganizationOrPenName] = useState("");
+  const [expertiseOrGenre, setExpertiseOrGenre] = useState("");
+  const [bioOrProposal, setBioOrProposal] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [existingAccountPrompt, setExistingAccountPrompt] = useState<{
@@ -53,9 +58,36 @@ export function RegisterForm() {
 
   useEffect(() => {
     setSearchSuffix(window.location.search || "");
+    const params = new URLSearchParams(window.location.search);
+    const rawType = (params.get("type") || params.get("role") || "").trim().toUpperCase();
+    if (rawType === "TEACHER" || rawType === "AUTHOR") {
+      setAccountRole(rawType);
+    }
   }, []);
 
   const finalizeSessionAndRedirect = async (data: any, overrideUser?: any) => {
+    if (accountRole === "TEACHER" || accountRole === "AUTHOR") {
+      await commitAuthSession(data, { overrideUser, rememberMe: true });
+      try {
+        await apiClient.post(
+          "/partner/apply",
+          {
+            applicant_type: accountRole,
+            full_name: fullName.trim() || overrideUser?.full_name || data?.user?.first_name || "",
+            email: email.trim().toLowerCase() || overrideUser?.email || data?.user?.email || "",
+            phone: phone.trim() || overrideUser?.phone || data?.user?.phone || "",
+            organization_or_pen_name: organizationOrPenName.trim(),
+            expertise_or_genre: expertiseOrGenre.trim(),
+            bio_or_proposal: bioOrProposal.trim(),
+          },
+          data?.access_token ? { token: data.access_token } : undefined
+        );
+      } catch (err) {
+        console.warn("Partner application submission after register failed:", err);
+      }
+      router.push("/partner/apply?submitted=1");
+      return;
+    }
     await postAuthRedirect(data, { overrideUser, rememberMe: true });
   };
 
@@ -170,17 +202,60 @@ export function RegisterForm() {
   };
 
   return (
-    <AuthSplitLayout mode="register">
-      <div className="space-y-1.5">
+    <AuthSplitLayout mode="register" activeRole={accountRole} onSelectRole={setAccountRole}>
+      <div className="space-y-2.5">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F0FAF7] border border-[#D9F5EB] px-3 py-1 text-[11px] font-bold text-[#075E59]">
-          <span>নতুন শিক্ষার্থী নিবন্ধন</span>
+          <span>
+            {accountRole === "TEACHER"
+              ? "শিক্ষক / ইনস্ট্রাক্টর নিবন্ধন"
+              : accountRole === "AUTHOR"
+              ? "লেখক / প্রকাশক নিবন্ধন"
+              : "নতুন শিক্ষার্থী নিবন্ধন"}
+          </span>
         </div>
         <h2 className="text-2xl sm:text-[26px] font-black tracking-tight text-[#101B2B]">
-          নতুন অ্যাকাউন্ট তৈরি করুন
+          {accountRole === "TEACHER"
+            ? "শিক্ষক হিসেবে নিবন্ধন করুন"
+            : accountRole === "AUTHOR"
+            ? "লেখক হিসেবে নিবন্ধন করুন"
+            : "নতুন অ্যাকাউন্ট তৈরি করুন"}
         </h2>
         <p className="text-xs sm:text-sm text-slate-500">
-          পড়াশুনা.com ডিজিটাল প্ল্যাটফর্মে যুক্ত হয়ে পড়াশোনা শুরু করুন
+          {accountRole === "TEACHER"
+            ? "আপনার অ্যাকাউন্ট তৈরি করে শিক্ষক পার্টনার আবেদন জমা দিন"
+            : accountRole === "AUTHOR"
+            ? "আপনার অ্যাকাউন্ট তৈরি করে লেখক ও বই প্রকাশের আবেদন জমা দিন"
+            : "পড়াশুনা.com ডিজিটাল প্ল্যাটফর্মে যুক্ত হয়ে পড়াশোনা শুরু করুন"}
         </p>
+
+        {/* Account Role Switcher: Student / Teacher / Author */}
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F0FAF7] border border-[#D9F5EB] p-1 pt-1">
+          {(
+            [
+              { id: "STUDENT", label: "শিক্ষার্থী", icon: User },
+              { id: "TEACHER", label: "শিক্ষক", icon: GraduationCap },
+              { id: "AUTHOR", label: "লেখক", icon: PenTool },
+            ] as const
+          ).map((tab) => {
+            const TabIcon = tab.icon;
+            const active = accountRole === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setAccountRole(tab.id)}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-bold transition-all cursor-pointer ${
+                  active
+                    ? "bg-[#07866F] text-white shadow-xs"
+                    : "text-[#075E59] hover:bg-[#D9F5EB]/60"
+                }`}
+              >
+                <TabIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {existingAccountPrompt && (
@@ -212,7 +287,11 @@ export function RegisterForm() {
             htmlFor="reg-fullname"
             className="block text-xs font-bold text-[#12141F] mb-1.5"
           >
-            শিক্ষার্থীর পূর্ণ নাম
+            {accountRole === "TEACHER"
+              ? "শিক্ষকের পূর্ণ নাম *"
+              : accountRole === "AUTHOR"
+              ? "লেখকের পূর্ণ নাম *"
+              : "শিক্ষার্থীর পূর্ণ নাম"}
           </label>
           <div className="relative">
             <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -337,50 +416,122 @@ export function RegisterForm() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="reg-curriculum"
-              className="block text-xs font-bold text-[#12141F] mb-1.5"
-            >
-              মাধ্যম
-            </label>
-            <select
-              id="reg-curriculum"
-              value={curriculum}
-              onChange={(e) => setCurriculum(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#12141F] focus:border-[#075E59] focus:outline-none focus:ring-2 focus:ring-[#075E59]/15 transition-colors"
-            >
-              <option value="BANGLA_MEDIUM">বাংলা মিডিয়াম</option>
-              <option value="ENGLISH_VERSION">ইংলিশ ভার্সন</option>
-            </select>
+        {accountRole === "STUDENT" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="reg-curriculum"
+                className="block text-xs font-bold text-[#12141F] mb-1.5"
+              >
+                মাধ্যম
+              </label>
+              <select
+                id="reg-curriculum"
+                value={curriculum}
+                onChange={(e) => setCurriculum(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#12141F] focus:border-[#075E59] focus:outline-none focus:ring-2 focus:ring-[#075E59]/15 transition-colors"
+              >
+                <option value="BANGLA_MEDIUM">বাংলা মিডিয়াম</option>
+                <option value="ENGLISH_VERSION">ইংলিশ ভার্সন</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="reg-grade"
+                className="block text-xs font-bold text-[#12141F] mb-1.5"
+              >
+                শ্রেণি / স্তর
+              </label>
+              <select
+                id="reg-grade"
+                value={gradeLevel}
+                onChange={(e) => setGradeLevel(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#12141F] focus:border-[#075E59] focus:outline-none focus:ring-2 focus:ring-[#075E59]/15 transition-colors"
+              >
+                <option value="HSC">এইচএসসি (HSC)</option>
+                <option value="SSC">এসএসসি (SSC)</option>
+                <option value="ADMISSION">বিশ্ববিদ্যালয় ভর্তি</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="reg-grade"
-              className="block text-xs font-bold text-[#12141F] mb-1.5"
-            >
-              শ্রেণি / স্তর
-            </label>
-            <select
-              id="reg-grade"
-              value={gradeLevel}
-              onChange={(e) => setGradeLevel(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#12141F] focus:border-[#075E59] focus:outline-none focus:ring-2 focus:ring-[#075E59]/15 transition-colors"
-            >
-              <option value="HSC">এইচএসসি (HSC)</option>
-              <option value="SSC">এসএসসি (SSC)</option>
-              <option value="ADMISSION">বিশ্ববিদ্যালয় ভর্তি</option>
-            </select>
+        ) : (
+          <div className="rounded-xl border border-[#D9F5EB] bg-[#F0FAF7]/70 p-3.5 space-y-3">
+            <div className="text-[11px] font-bold text-[#075E59] flex items-center gap-1.5">
+              {accountRole === "TEACHER" ? (
+                <>
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>শিক্ষক / ইনস্ট্রাক্টর প্রোফাইল তথ্য</span>
+                </>
+              ) : (
+                <>
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>লেখক / বই প্রকাশনা প্রোফাইল তথ্য</span>
+                </>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {accountRole === "TEACHER" ? "প্রতিষ্ঠান / কোচিং" : "লেখক নাম / প্রকাশনী"}
+                </label>
+                <Input
+                  type="text"
+                  value={organizationOrPenName}
+                  onChange={(e) => setOrganizationOrPenName(e.target.value)}
+                  placeholder={
+                    accountRole === "TEACHER" ? "যেমন: ঢাকা কলেজ / অনলাইন ব্যাচ" : "যেমন: নিজ নাম বা প্রকাশনী"
+                  }
+                  className="h-10 rounded-xl border-slate-200 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {accountRole === "TEACHER" ? "বিষয় ও শ্রেণি" : "বইয়ের বিষয় / ক্যাটাগরি"}
+                </label>
+                <Input
+                  type="text"
+                  value={expertiseOrGenre}
+                  onChange={(e) => setExpertiseOrGenre(e.target.value)}
+                  placeholder={
+                    accountRole === "TEACHER" ? "যেমন: পদার্থবিজ্ঞান (HSC)" : "যেমন: মেডিকেল / সাহিত্য / গাইড"
+                  }
+                  className="h-10 rounded-xl border-slate-200 bg-white text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                {accountRole === "TEACHER"
+                  ? "অভিজ্ঞতা / সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"
+                  : "প্রস্তাবিত বই বা সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"}
+              </label>
+              <textarea
+                rows={2}
+                value={bioOrProposal}
+                onChange={(e) => setBioOrProposal(e.target.value)}
+                placeholder={
+                  accountRole === "TEACHER"
+                    ? "আপনার পাঠদানের অভিজ্ঞতা বা চ্যানেল/কোর্স সম্পর্কে লিখুন..."
+                    : "আপনি কী ধরনের ই-বুক প্রকাশ করতে চান তা সংক্ষেপে লিখুন..."
+                }
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-[#12141F] focus:border-[#075E59] focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <Button
           type="submit"
           disabled={loading || !fullName || !email || !phone || !allPasswordRulesPassed}
           className="w-full h-11 rounded-xl bg-[#07866F] hover:bg-[#075E59] text-white font-bold text-sm mt-1 shadow-md shadow-[#07866F]/25 transition-all cursor-pointer"
         >
-          {loading ? "প্রসেস হচ্ছে..." : "অ্যাকাউন্ট খুলুন"}
+          {loading
+            ? "প্রসেস হচ্ছে..."
+            : accountRole === "TEACHER"
+            ? "শিক্ষক অ্যাকাউন্ট ও আবেদন জমা দিন"
+            : accountRole === "AUTHOR"
+            ? "লেখক অ্যাকাউন্ট ও আবেদন জমা দিন"
+            : "অ্যাকাউন্ট খুলুন"}
         </Button>
       </form>
 

@@ -28,10 +28,13 @@ import {
   Zap,
   Stethoscope,
   Landmark,
+  PenTool,
+  UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EBookCard, EBookItem, sortEBooks } from "@/components/catalog/ebook-card";
 import { SafeCoverImage } from "@/components/catalog/SafeCoverImage";
+import { TestimonialsSection } from "@/components/home/TestimonialsSection";
 import { apiClient } from "@/lib/api-client";
 import { formatBDT, toBengaliNumerals, toEnglishStatValue } from "@/lib/utils";
 import { useLanguage } from "@/lib/language-context";
@@ -135,6 +138,7 @@ export default function HomePage() {
   const [autoplaySeconds, setAutoplaySeconds] = useState<number>(5);
   const [statsData, setStatsData] = useState<any>(null);
   const [ebooksConfig, setEbooksConfig] = useState<any>(null);
+  const [testimonialsConfig, setTestimonialsConfig] = useState<any>(null);
 
   // Auto-play background color slides
   useEffect(() => {
@@ -350,6 +354,10 @@ export default function HomePage() {
 
     if (data.frontend_ebooks_config) {
       setEbooksConfig(data.frontend_ebooks_config);
+    }
+
+    if (data.frontend_testimonials) {
+      setTestimonialsConfig(data.frontend_testimonials);
     }
   }, [platformSettings, settingsLoaded]);
 
@@ -1026,107 +1034,67 @@ export default function HomePage() {
 
 
       {/* =========================================================================
-          5. STUDENT TESTIMONIALS (10MS Community Reviews)
+          5. STUDENT TESTIMONIALS (Dynamic CMS + Admin Moderated Reviews)
           ========================================================================= */}
-      <section className="py-14 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="text-xs font-bold text-[#0b836c] uppercase tracking-wider block mb-1">
-            {t("testimonials_tag")}
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-            {t("testimonials_title")}
-          </h2>
+      <TestimonialsSection cmsSetting={testimonialsConfig} />
+
+
+      {/* =========================================================================
+          5.5 TEACHER & AUTHOR RECRUITMENT BANNER
+          ========================================================================= */}
+      <section className="py-10 sm:py-12 bg-gradient-to-r from-[#F0FAF7] via-white to-emerald-50/70 border-t border-emerald-100">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl bg-white border border-emerald-200/80 shadow-sm p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-2xl">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#075E59] text-[11px] font-bold">
+                <UserCheck className="h-3.5 w-3.5" />
+                <span>
+                  {language === "en"
+                    ? "For Teachers, Authors & Publishers"
+                    : "শিক্ষক, লেখক ও প্রকাশকদের জন্য"}
+                </span>
+              </span>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+                {language === "en"
+                  ? "Teach or Publish E-Books on Porasuna.com"
+                  : "আপনি কি একজন শিক্ষক বা লেখক? পড়াশুনা.com-এ যুক্ত হোন"}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {language === "en"
+                  ? "Publish DRM-protected digital books, share your study guides with thousands of students, and earn transparent royalties & referral commissions."
+                  : "আপনার লেখা বই, লেকচার নোট বা গাইড নিরাপদ DRM সুরক্ষায় প্রকাশ করুন এবং শিক্ষার্থীদের মাঝে ছড়িয়ে দিয়ে নিয়মিত রয়্যালটি ও পার্টনার কমিশন উপার্জন করুন।"}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                href="/register?type=TEACHER"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0b836c] hover:bg-[#075E59] text-white text-xs font-bold shadow-xs transition"
+              >
+                <GraduationCap className="h-4 w-4" />
+                <span>
+                  {language === "en" ? "Register as Teacher" : "শিক্ষক হিসেবে নিবন্ধন"}
+                </span>
+              </Link>
+              <Link
+                href="/register?type=AUTHOR"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition"
+              >
+                <PenTool className="h-4 w-4" />
+                <span>
+                  {language === "en" ? "Register as Author" : "লেখক হিসেবে নিবন্ধন"}
+                </span>
+              </Link>
+              <Link
+                href="/partner/apply"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+              >
+                <span>{language === "en" ? "Apply Portal" : "আবেদন পোর্টাল"}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </div>
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          
-          <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex text-amber-400">
-                {[...Array(5)].map((_, i) => (
-                  <Star key={i} className="h-4 w-4 fill-amber-400" />
-                ))}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 italic leading-relaxed">
-                {language === "en"
-                  ? "“During HSC exams we need so many guidebooks. On Porasuna.com I found affordable digital e-books with a clean watermark-free reading experience!”"
-                  : "“এইচএসসি পরীক্ষার সময় প্রচুর গাইড বই লাগে। পড়াশুনা.com-এ সাশ্রয়ী মূল্যে ডিজিটাল বই পেয়েছি। কোনো ওয়াটারমার্ক ছাড়া পড়ার অভিজ্ঞতা সত্যিই অনন্য!”"}
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-emerald-100 text-[#0b836c] font-bold flex items-center justify-center text-xs">
-                {language === "en" ? "TA" : "তা"}
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-slate-900">
-                  {language === "en" ? "Tanvir Ahmed" : "তানভীর আহমেদ"}
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  {language === "en" ? "HSC Batch '26, Dhaka College" : "HSC ব্যাচ ২৬, ঢাকা কলেজ"}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex text-amber-400">
-                {[...Array(5)].map((_, i) => (
-                  <Star key={i} className="h-4 w-4 fill-amber-400" />
-                ))}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 italic leading-relaxed">
-                {language === "en"
-                  ? "“Both mobile and laptop stay synced seamlessly. I read on my phone during my commute and continue right from the same page on my laptop at home.”"
-                  : "“মোবাইল ও ল্যাপটপ — দুটি ডিভাইসে একই সাথে সিঙ্ক হয়ে কাজ করে। বাসে যেতে যেতে ফোনে পড়ি, বাসায় ফিরে ল্যাপটপেই ঠিক সেই পৃষ্ঠা থেকে পড়া শুরু করতে পারি।”"}
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-blue-100 text-blue-600 font-bold flex items-center justify-center text-xs">
-                {language === "en" ? "SA" : "সা"}
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-slate-900">
-                  {language === "en" ? "Sadia Afroz" : "সাদিয়া আফরোজ"}
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  {language === "en" ? "Medical Admission Candidate" : "মেডিকেল ভর্তি পরীক্ষার্থী"}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex text-amber-400">
-                {[...Array(5)].map((_, i) => (
-                  <Star key={i} className="h-4 w-4 fill-amber-400" />
-                ))}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 italic leading-relaxed">
-                {language === "en"
-                  ? "“Instant activation right after paying with bKash — zero technical hassle. I found rare Bangla literature editions all in one place.”"
-                  : "“বিকাশ দিয়ে কেনার সাথে সাথেই ১ সেকেন্ডে বই অ্যাক্টিভ হয়ে যায়। কোনো টেকনিক্যাল জটিলতা নেই। বাংলা সাহিত্যের সব দুর্লভ বই এখানে পেয়েছি।”"}
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-purple-100 text-purple-600 font-bold flex items-center justify-center text-xs">
-                {language === "en" ? "RH" : "রা"}
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-slate-900">
-                  {language === "en" ? "Rakibul Hasan" : "রাকিবুল হাসান"}
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  {language === "en" ? "University of Dhaka" : "ঢাকা বিশ্ববিদ্যালয়"}
-                </p>
-              </div>
-            </div>
-          </div>
-
-        </div>
-
       </section>
 
 

@@ -28,6 +28,7 @@ import {
   Zap,
   Download,
   Upload,
+  MessageSquareQuote,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { notifyPlatformSettingsUpdated } from "@/lib/platform-settings-context";
@@ -44,6 +45,7 @@ interface AdminSettingMeta {
 export default function FrontendDynamizationHubPage() {
   const [settings, setSettings] = useState<Record<string, any>>({});
   const [metaMap, setMetaMap] = useState<Record<string, AdminSettingMeta>>({});
+  const [testimonialCounts, setTestimonialCounts] = useState<{ total: number; pending: number; active: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<string>("");
@@ -63,10 +65,14 @@ export default function FrontendDynamizationHubPage() {
     else setLoading(true);
 
     try {
-      const [pubRes, adminRes]: [any, any] = await Promise.all([
+      const [pubRes, adminRes, testRes]: [any, any, any] = await Promise.all([
         apiClient.get("/public/settings", { cache: "no-store" }),
         apiClient.get("/admin/platform-settings", { cache: "no-store" }).catch(() => null),
+        apiClient.get("/admin/testimonials?page_size=1", { cache: "no-store" }).catch(() => null),
       ]);
+      if (testRes?.success && testRes.data?.counts) {
+        setTestimonialCounts(testRes.data.counts);
+      }
       if (pubRes && pubRes.success && pubRes.data) {
         setSettings(pubRes.data);
         const now = new Date();
@@ -181,6 +187,7 @@ export default function FrontendDynamizationHubPage() {
   const ebooksConfig = settings["frontend_ebooks_config"] || {};
   const noticeConfig = settings["frontend_announcements"] || {};
   const statsConfig = settings["frontend_stats_counters"] || {};
+  const testimonialsConfig = settings["frontend_testimonials"] || {};
   const footerConfig = settings["frontend_footer_config"] || {};
 
   // Compute active counters count
@@ -280,6 +287,24 @@ export default function FrontendDynamizationHubPage() {
           : "নিষ্ক্রিয় (Off)",
       badge: "সোশ্যাল প্রুফ",
       isLive: statsConfig.enabled !== false,
+    },
+    {
+      id: "testimonials",
+      settingKey: "frontend_testimonials",
+      title: "পাঠকদের প্রতিক্রিয়া (Testimonials)",
+      subtitle:
+        "হোমপেজ রিভিউ সেকশন চালু/বন্ধ, শিক্ষার্থী সাবমিশন, অ্যাডমিন অনুমোদন (Moderation) ও কার্ড এডিট",
+      url: "/dashboard/frontend/testimonials",
+      icon: MessageSquareQuote,
+      color: "from-teal-600 to-emerald-600",
+      activeText:
+        testimonialsConfig.enabled !== false
+          ? testimonialCounts
+            ? `${testimonialCounts.active}টি লাইভ${testimonialCounts.pending > 0 ? ` • ${testimonialCounts.pending}টি পেন্ডিং` : ""}`
+            : "সেকশন চালু (Active)"
+          : "নিষ্ক্রিয় (Off)",
+      badge: "রিভিউ ও মডারেশন",
+      isLive: testimonialsConfig.enabled !== false,
     },
     {
       id: "footer",
@@ -424,7 +449,7 @@ export default function FrontendDynamizationHubPage() {
         </div>
 
         {/* Status Chips Row */}
-        <div className="relative z-10 mt-5 pt-4 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+        <div className="relative z-10 mt-5 pt-4 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
           <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex flex-col">
             <span className="text-[10px] text-slate-400 font-medium">হিরো ব্যানার</span>
             <span className="text-emerald-400 font-bold mt-0.5 truncate">
@@ -457,6 +482,17 @@ export default function FrontendDynamizationHubPage() {
             <span className="text-[10px] text-slate-400 font-medium">সোশ্যাল প্রুফ</span>
             <span className="text-emerald-400 font-bold mt-0.5 truncate">
               {activeCountersCount}টি কাউন্টার
+            </span>
+          </div>
+
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex flex-col">
+            <span className="text-[10px] text-slate-400 font-medium">প্রতিক্রিয়া</span>
+            <span className={`font-bold mt-0.5 truncate ${testimonialsConfig.enabled !== false ? "text-emerald-400" : "text-amber-400"}`}>
+              {testimonialsConfig.enabled !== false
+                ? testimonialCounts
+                  ? `${testimonialCounts.active}টি সক্রিয়`
+                  : "চালু (Active)"
+                : "বন্ধ (Off)"}
             </span>
           </div>
 

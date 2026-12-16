@@ -90,4 +90,69 @@ class PlatformSetting(models.Model):
         return f"Setting: {self.id}"
 
 
-__all__ = ["TransactionalOutboxEvent", "AuditLog", "PlatformSetting"]
+class StudentTestimonial(models.Model):
+    """
+    Student / Reader Testimonials displayed on the homepage and moderated by Admins.
+    Supports both admin-curated testimonials and logged-in student submissions.
+    """
+    STATUS_CHOICES = (
+        ("PENDING", "অপেক্ষমান (Pending)"),
+        ("APPROVED", "অনুমোদিত (Approved)"),
+        ("REJECTED", "প্রত্যাখ্যাত (Rejected)"),
+    )
+    AVATAR_COLOR_CHOICES = (
+        ("emerald", "Emerald"),
+        ("blue", "Blue"),
+        ("purple", "Purple"),
+        ("amber", "Amber"),
+        ("rose", "Rose"),
+        ("teal", "Teal"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="testimonials",
+    )
+    student_name = models.CharField(max_length=120)
+    student_name_en = models.CharField(max_length=120, blank=True, default="")
+    role_label = models.CharField(max_length=160, blank=True, default="")
+    role_label_en = models.CharField(max_length=160, blank=True, default="")
+    quote = models.TextField()
+    quote_en = models.TextField(blank=True, default="")
+    rating = models.PositiveSmallIntegerField(default=5)
+    avatar_color = models.CharField(max_length=20, choices=AVATAR_COLOR_CHOICES, default="emerald")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING", db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    is_featured = models.BooleanField(default=False)
+    display_order = models.IntegerField(default=0, db_index=True)
+    moderated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="moderated_testimonials",
+    )
+    moderated_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "student_testimonials"
+        ordering = ["display_order", "-is_featured", "-created_at"]
+        verbose_name = "শিক্ষার্থী প্রতিক্রিয়া (Student Testimonial)"
+        verbose_name_plural = "শিক্ষার্থী প্রতিক্রিয়াসমূহ (Student Testimonials)"
+        indexes = [
+            models.Index(fields=["status", "is_active", "display_order"], name="idx_testimonial_pub"),
+            models.Index(fields=["user", "-created_at"], name="idx_testimonial_user"),
+        ]
+
+    def __str__(self):
+        return f"{self.student_name} ({self.rating}★, {self.status})"
+
+
+__all__ = ["TransactionalOutboxEvent", "AuditLog", "PlatformSetting", "StudentTestimonial"]

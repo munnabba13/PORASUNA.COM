@@ -20,7 +20,7 @@ from .models import (
     ReferralPartner, ReferralClick, UserReferralAttribution,
     PartnerPayout, CommissionRecord, CommissionAdjustment,
     Account, FinancialPeriod, JournalEntry, JournalLine,
-    SettlementBatch, SettlementStatementRow, RiskAlert, IncomingSmsPayment,
+    SettlementBatch, SettlementStatementRow, RiskAlert, IncomingSmsPayment, PartnerApplication,
 )
 from .services import OrderFulfillmentService, CouponService
 
@@ -925,6 +925,14 @@ class ReferralPartnerAdmin(admin.ModelAdmin):
     list_filter = ('status', 'partner_type', 'default_commission_type')
     search_fields = ('display_name', 'partner_code', 'phone', 'email', 'organization_name')
     readonly_fields = ('id', 'created_at', 'updated_at')
+
+
+@admin.register(PartnerApplication)
+class PartnerApplicationAdmin(admin.ModelAdmin):
+    list_display = ('full_name', 'applicant_type', 'organization_or_pen_name', 'phone', 'status', 'created_at')
+    list_filter = ('status', 'applicant_type', 'created_at')
+    search_fields = ('full_name', 'email', 'phone', 'organization_or_pen_name', 'expertise_or_genre')
+    readonly_fields = ('id', 'created_at', 'updated_at', 'reviewed_at')
 
 
 @admin.register(ReferralClick)

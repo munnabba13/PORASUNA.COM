@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Phone, Mail, MapPin, ShieldCheck, Clock } from "lucide-react";
+import { Phone, Mail, MapPin, ShieldCheck, Clock, GraduationCap, PenTool } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { usePlatformSettings } from "@/lib/platform-settings-context";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -139,6 +139,37 @@ export function FooterView({
                 >
                   <ShieldCheck className="h-3.5 w-3.5 text-blue-400" />
                   <span>{pickText(footerConfig?.web_reader_text, footerConfig?.web_reader_text_en, "footer_web_reader")}</span>
+                </Link>
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <span className="text-xs font-bold text-white block mb-2">
+                {language === "en" ? "Educators & Authors" : "শিক্ষক, লেখক ও পার্টনার"}
+              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Link
+                  href="/register?type=TEACHER"
+                  onClick={stopNav}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-950/70 border border-emerald-700/50 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900/70 flex items-center gap-1.5 transition"
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  <span>{language === "en" ? "Teacher Sign Up" : "শিক্ষক হিসেবে নিবন্ধন"}</span>
+                </Link>
+                <Link
+                  href="/register?type=AUTHOR"
+                  onClick={stopNav}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 flex items-center gap-1.5 transition"
+                >
+                  <PenTool className="h-3.5 w-3.5 text-amber-400" />
+                  <span>{language === "en" ? "Author Sign Up" : "লেখক হিসেবে নিবন্ধন"}</span>
+                </Link>
+                <Link
+                  href="/partner/apply"
+                  onClick={stopNav}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800/70 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-emerald-300 transition"
+                >
+                  {language === "en" ? "Partner Portal" : "পার্টনার আবেদন"}
                 </Link>
               </div>
             </div>

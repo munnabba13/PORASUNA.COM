@@ -505,14 +505,31 @@ export function LoginForm() {
         />
       </div>
 
-      <div className="mt-5 pt-4 border-t border-slate-100 text-center text-xs text-slate-600">
-        অ্যাকাউন্ট নেই?{" "}
-        <Link
-          href={`/register${searchSuffix}`}
-          className="font-bold text-[#075E59] hover:text-[#07866F] hover:underline transition-colors"
-        >
-          নতুন রেজিস্ট্রেশন করুন
-        </Link>
+      <div className="mt-5 pt-4 border-t border-slate-100 text-center text-xs text-slate-600 space-y-1.5">
+        <div>
+          অ্যাকাউন্ট নেই?{" "}
+          <Link
+            href={`/register${searchSuffix}`}
+            className="font-bold text-[#075E59] hover:text-[#07866F] hover:underline transition-colors"
+          >
+            নতুন রেজিস্ট্রেশন করুন
+          </Link>
+        </div>
+        <div className="text-[11px] text-slate-500">
+          <Link
+            href="/register?type=TEACHER"
+            className="font-semibold text-[#07866F] hover:underline"
+          >
+            শিক্ষক হিসেবে নিবন্ধন
+          </Link>
+          <span className="mx-1.5 text-slate-300">•</span>
+          <Link
+            href="/register?type=AUTHOR"
+            className="font-semibold text-[#07866F] hover:underline"
+          >
+            লেখক হিসেবে নিবন্ধন
+          </Link>
+        </div>
       </div>
 
       {/* Device Swap Modal */}

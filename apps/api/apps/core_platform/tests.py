@@ -697,5 +697,189 @@ class Phase3OutboxHealthAndWorkersTests(TestCase):
         self.assertTrue(asyncio.run(_call_inside_loop()))
 
 
+class StudentTestimonialsTestCase(TestCase):
+    def setUp(self):
+        from apps.users_auth.models import User, Role, UserRole
+        from apps.core_platform.tokens import sign_payload
+
+        self.client = Client()
+        self.admin = User.objects.create_user(
+            email="testi_admin@porasuna.com",
+            password="Password123!",
+            first_name="Testi",
+            last_name="Admin",
+            is_staff=True,
+            is_superuser=True,
+        )
+        super_role, _ = Role.objects.get_or_create(id="SUPER_ADMIN", defaults={"name": "Super Admin"})
+        UserRole.objects.get_or_create(user=self.admin, role=super_role)
+        admin_tok = sign_payload({"sub": str(self.admin.id), "user_id": str(self.admin.id)}, token_type="ACCESS")
+        self.admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {admin_tok}"}
+
+        self.student = User.objects.create_user(
+            email="student_reviewer@porasuna.com",
+            password="Password123!",
+            first_name="রাহিম",
+            last_name="উদ্দিন",
+            is_staff=False,
+            is_superuser=False,
+        )
+        student_tok = sign_payload({"sub": str(self.student.id), "user_id": str(self.student.id)}, token_type="ACCESS")
+        self.student_hdr = {"HTTP_AUTHORIZATION": f"Bearer {student_tok}"}
+
+    def test_testimonials_cms_student_submission_and_admin_moderation_lifecycle(self):
+        from apps.core_platform.models import AuditLog, PlatformSetting, StudentTestimonial
+        from apps.core_platform.cms_settings import seed_frontend_cms_settings
+
+        seed_frontend_cms_settings()
+        self.assertTrue(PlatformSetting.objects.filter(id="frontend_testimonials", is_public=True).exists())
+        self.assertEqual(StudentTestimonial.objects.filter(status="APPROVED", is_active=True).count(), 3)
+
+        # 1. Student cannot access admin endpoint
+        forbidden_res = self.client.get("/api/v1/admin/testimonials", **self.student_hdr)
+        self.assertEqual(forbidden_res.status_code, 403)
+
+        # 2. Invalid CMS config rejected
+        bad_cms = self.client.post(
+            "/api/v1/admin/platform-settings",
+            data=json.dumps({
+                "id": "frontend_testimonials",
+                "value": {"enabled": True, "title": "", "theme_style": "cards"},
+                "is_public": True,
+            }),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(bad_cms.status_code, 400)
+        self.assertEqual(bad_cms.json()["error"]["code"], "EMPTY_TESTIMONIALS_TITLE")
+
+        # 3. Student submits review -> PENDING by default, hidden from /public/testimonials until approved
+        sub_res = self.client.post(
+            "/api/v1/testimonials/submit",
+            data=json.dumps({
+                "student_name": "রাহিম উদ্দিন",
+                "role_label": "BUET ভর্তি পরীক্ষার্থী",
+                "quote": "পড়াশুনা.com-এ প্রতিটি বই খুব পরিষ্কার এবং পড়া অনেক সহজ হয়েছে।",
+                "rating": 5,
+                "avatar_color": "teal",
+            }),
+            content_type="application/json",
+            **self.student_hdr,
+        )
+        self.assertEqual(sub_res.status_code, 200)
+        created_id = sub_res.json()["data"]["testimonial"]["id"]
+        self.assertEqual(sub_res.json()["data"]["testimonial"]["status"], "PENDING")
+
+        pub_before = self.client.get("/api/v1/public/testimonials")
+        self.assertEqual(pub_before.status_code, 200)
+        pub_ids_before = [it["id"] for it in pub_before.json()["data"]["items"]]
+        self.assertNotIn(created_id, pub_ids_before)
+
+        # 4. Admin approves review -> appears on /public/testimonials
+        mod_res = self.client.post(
+            f"/api/v1/admin/testimonials/{created_id}/moderate",
+            data=json.dumps({"action": "APPROVE"}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(mod_res.status_code, 200)
+        self.assertEqual(mod_res.json()["data"]["testimonial"]["status"], "APPROVED")
+        self.assertTrue(AuditLog.objects.filter(resource_type="StudentTestimonial", resource_id=created_id).exists())
+
+        pub_after = self.client.get("/api/v1/public/testimonials")
+        pub_ids_after = [it["id"] for it in pub_after.json()["data"]["items"]]
+        self.assertIn(created_id, pub_ids_after)
+
+        # 5. Admin edits testimonial content (PUT and PATCH)
+        edit_res = self.client.put(
+            f"/api/v1/admin/testimonials/{created_id}",
+            data=json.dumps({
+                "student_name": "রাহিম উদ্দিন (আপডেটেড)",
+                "role_label": "BUET ২০২৬",
+                "quote": "আপডেট করা অভিজ্ঞতা: চমৎকার স্মার্ট রিডার।",
+                "rating": 4,
+                "avatar_color": "blue",
+                "status": "APPROVED",
+                "is_active": True,
+                "is_featured": True,
+                "display_order": 0,
+            }),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(edit_res.status_code, 200)
+        self.assertEqual(edit_res.json()["data"]["testimonial"]["rating"], 4)
+
+        patch_res = self.client.patch(
+            f"/api/v1/admin/testimonials/{created_id}",
+            data=json.dumps({
+                "student_name": "রাহিম উদ্দিন (আপডেটেড)",
+                "role_label": "BUET ২০২৬",
+                "quote": "আপডেট করা অভিজ্ঞতা: চমৎকার স্মার্ট রিডার।",
+                "rating": 5,
+                "avatar_color": "emerald",
+                "status": "APPROVED",
+                "is_active": True,
+                "is_featured": True,
+                "display_order": 0,
+            }),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(patch_res.json()["data"]["testimonial"]["rating"], 5)
+
+        # 6. Admin hides single testimonial (TOGGLE_ACTIVE) -> excluded from public feed
+        hide_res = self.client.post(
+            f"/api/v1/admin/testimonials/{created_id}/moderate",
+            data=json.dumps({"action": "TOGGLE_ACTIVE"}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(hide_res.status_code, 200)
+        self.assertFalse(hide_res.json()["data"]["testimonial"]["is_active"])
+        pub_hidden = self.client.get("/api/v1/public/testimonials")
+        self.assertNotIn(created_id, [it["id"] for it in pub_hidden.json()["data"]["items"]])
+
+        # 7. Admin turns off entire section (`enabled: False`) -> /public/testimonials returns empty items + enabled=False
+        off_res = self.client.post(
+            "/api/v1/admin/platform-settings",
+            data=json.dumps({
+                "id": "frontend_testimonials",
+                "value": {
+                    "enabled": False,
+                    "title": "শিক্ষার্থীরা পড়াশুনা.com নিয়ে কী বলছে?",
+                    "theme_style": "dark",
+                    "max_homepage_items": 6,
+                    "allow_student_submissions": False,
+                    "auto_approve": False,
+                    "require_purchase": True,
+                },
+                "is_public": True,
+            }),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(off_res.status_code, 200)
+        pub_off = self.client.get("/api/v1/public/testimonials")
+        self.assertFalse(pub_off.json()["data"]["config"]["enabled"])
+        self.assertEqual(pub_off.json()["data"]["items"], [])
+
+        # 8. Blocked student submission when allow_student_submissions=False
+        blocked_res = self.client.post(
+            "/api/v1/testimonials/submit",
+            data=json.dumps({"quote": "চেষ্টা করছি কিন্তু বন্ধ থাকার কথা।", "rating": 5}),
+            content_type="application/json",
+            **self.student_hdr,
+        )
+        self.assertEqual(blocked_res.status_code, 403)
+
+        # 9. Admin deletes testimonial
+        del_res = self.client.delete(f"/api/v1/admin/testimonials/{created_id}", **self.admin_hdr)
+        self.assertEqual(del_res.status_code, 200)
+        self.assertFalse(StudentTestimonial.objects.filter(id=created_id).exists())
+
+
+
 
 

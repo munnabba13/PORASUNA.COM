@@ -40,8 +40,12 @@ from apps.commerce.models import (
     CommissionRecord,
     CommissionAdjustment,
     PartnerPayout,
+    PartnerApplication,
 )
 from apps.commerce.commission_services import CommissionService
+
+VALID_APPLICANT_TYPES = {"TEACHER", "AUTHOR", "INSTITUTION", "YOUTUBER"}
+VALID_APP_PAYOUT_METHODS = {"BKASH", "NAGAD", "BANK"}
 
 
 class AdminPartnerIn(Schema):
@@ -979,3 +983,357 @@ def register_commission_routes(router):
             }
             for p in payouts
         ], request=request)
+
+    # =========================================================================
+    # TEACHER, AUTHOR & PARTNER SELF-SERVICE ONBOARDING + ADMIN REVIEW
+    # =========================================================================
+
+    class PartnerApplicationSubmitIn(Schema):
+        applicant_type: str = "TEACHER"
+        full_name: Optional[str] = None
+        phone: Optional[str] = ""
+        email: Optional[str] = ""
+        organization_or_pen_name: Optional[str] = ""
+        expertise_or_genre: Optional[str] = ""
+        bio_or_proposal: Optional[str] = ""
+        portfolio_url: Optional[str] = ""
+        payout_method: Optional[str] = "BKASH"
+        payout_account: Optional[str] = ""
+
+    class AdminReviewApplicationIn(Schema):
+        action: str
+        partner_code: Optional[str] = None
+        default_commission_rate: Optional[Decimal] = Decimal("10.00")
+        create_author_profile: bool = False
+        admin_notes: Optional[str] = ""
+
+    def _serialize_partner_application(app: PartnerApplication) -> Dict[str, Any]:
+        reviewer_name = None
+        if app.reviewed_by:
+            reviewer_name = (
+                f"{app.reviewed_by.first_name or ''} {app.reviewed_by.last_name or ''}".strip()
+                or app.reviewed_by.email
+            )
+        return {
+            "id": str(app.id),
+            "user_id": str(app.user_id),
+            "user_email": app.user.email if app.user else None,
+            "user_phone": app.user.phone if app.user else None,
+            "applicant_type": app.applicant_type,
+            "full_name": app.full_name,
+            "phone": app.phone,
+            "email": app.email,
+            "organization_or_pen_name": app.organization_or_pen_name,
+            "expertise_or_genre": app.expertise_or_genre,
+            "bio_or_proposal": app.bio_or_proposal,
+            "portfolio_url": app.portfolio_url,
+            "payout_method": app.payout_method,
+            "payout_account": app.payout_account,
+            "status": app.status,
+            "admin_notes": app.admin_notes,
+            "reviewed_by_name": reviewer_name,
+            "reviewed_at": app.reviewed_at.strftime("%b %d, %Y, %I:%M %p") if app.reviewed_at else None,
+            "created_partner_code": app.created_partner.partner_code if app.created_partner else None,
+            "created_at": app.created_at.strftime("%b %d, %Y, %I:%M %p"),
+            "created_at_iso": app.created_at.isoformat(),
+        }
+
+    def _generate_unique_partner_code(preferred: Optional[str], fallback_name: str, fallback_email: str) -> str:
+        import re
+        raw = (preferred or "").strip().lower()
+        if not raw:
+            seed = (fallback_email.split("@")[0] if fallback_email else "") or fallback_name or "partner"
+            raw = re.sub(r"[^a-z0-9]+", "", seed.lower())[:20] or "partner"
+        else:
+            raw = re.sub(r"[^a-z0-9_-]+", "", raw)[:40] or "partner"
+        candidate = raw
+        idx = 1
+        while ReferralPartner.objects.filter(partner_code__iexact=candidate).exists():
+            candidate = f"{raw[:32]}{idx}"
+            idx += 1
+        return candidate
+
+    @router.get("/partner/apply/mine", summary="Get logged-in user's Teacher/Author/Partner application status")
+    def partner_application_mine_endpoint(request):
+        user = get_auth_user(request)
+        active_partner = _get_partner_for_user(user)
+        latest_app = (
+            PartnerApplication.objects.select_related("user", "reviewed_by", "created_partner")
+            .filter(user=user)
+            .order_by("-created_at")
+            .first()
+        )
+        return build_success_envelope(
+            {
+                "is_partner": bool(active_partner),
+                "partner": (
+                    {
+                        "id": str(active_partner.id),
+                        "partner_code": active_partner.partner_code,
+                        "partner_type": active_partner.partner_type,
+                        "display_name": active_partner.display_name,
+                    }
+                    if active_partner
+                    else None
+                ),
+                "application": _serialize_partner_application(latest_app) if latest_app else None,
+            },
+            request=request,
+        )
+
+    @router.post("/partner/apply", summary="Submit Teacher, Author, or Partner onboarding application")
+    def partner_application_submit_endpoint(request, payload: PartnerApplicationSubmitIn):
+        user = get_auth_user(request)
+        if _get_partner_for_user(user):
+            raise PorasunaException(
+                code="ALREADY_ACTIVE_PARTNER",
+                message="আপনার অ্যাকাউন্টটি ইতিমধ্যেই সক্রিয় পার্টনার হিসেবে নিবন্ধিত রয়েছে।",
+                status=400,
+            )
+
+        app_type = (payload.applicant_type or "TEACHER").strip().upper()
+        if app_type not in VALID_APPLICANT_TYPES:
+            raise PorasunaException(
+                code="INVALID_APPLICANT_TYPE",
+                message="আবেদনের ধরন অবশ্যই TEACHER, AUTHOR, INSTITUTION অথবা YOUTUBER হতে হবে।",
+                status=400,
+            )
+
+        payout_method = (payload.payout_method or "BKASH").strip().upper()
+        if payout_method not in VALID_APP_PAYOUT_METHODS:
+            payout_method = "BKASH"
+
+        portfolio_url = (payload.portfolio_url or "").strip()
+        if portfolio_url and not portfolio_url.startswith(("http://", "https://")):
+            raise PorasunaException(
+                code="INVALID_PORTFOLIO_URL",
+                message="পোর্টফোলিও বা লিংক অবশ্যই http:// অথবা https:// দিয়ে শুরু হতে হবে।",
+                status=400,
+            )
+
+        full_name = (payload.full_name or "").strip() or user.get_full_name()
+        if len(full_name) < 2:
+            raise PorasunaException(
+                code="FULL_NAME_REQUIRED",
+                message="অনুগ্রহ করে আপনার পূর্ণ নাম লিখুন।",
+                status=400,
+            )
+
+        phone = (payload.phone or user.phone or "").strip()[:32]
+        email = (payload.email or user.email or "").strip()[:254]
+        org_pen = (payload.organization_or_pen_name or "").strip()[:200]
+        expertise = (payload.expertise_or_genre or "").strip()[:200]
+        bio = (payload.bio_or_proposal or "").strip()[:2000]
+        payout_acc = (payload.payout_account or "").strip()[:64]
+
+        with transaction.atomic():
+            pending_existing = PartnerApplication.objects.filter(user=user, status="PENDING").first()
+            if pending_existing:
+                pending_existing.applicant_type = app_type
+                pending_existing.full_name = full_name[:150]
+                pending_existing.phone = phone
+                pending_existing.email = email
+                pending_existing.organization_or_pen_name = org_pen
+                pending_existing.expertise_or_genre = expertise
+                pending_existing.bio_or_proposal = bio
+                pending_existing.portfolio_url = portfolio_url[:500]
+                pending_existing.payout_method = payout_method
+                pending_existing.payout_account = payout_acc
+                pending_existing.save()
+                app_obj = pending_existing
+                created = False
+            else:
+                app_obj = PartnerApplication.objects.create(
+                    user=user,
+                    applicant_type=app_type,
+                    full_name=full_name[:150],
+                    phone=phone,
+                    email=email,
+                    organization_or_pen_name=org_pen,
+                    expertise_or_genre=expertise,
+                    bio_or_proposal=bio,
+                    portfolio_url=portfolio_url[:500],
+                    payout_method=payout_method,
+                    payout_account=payout_acc,
+                    status="PENDING",
+                )
+                created = True
+
+            AuditLog.objects.create(
+                actor_user=user,
+                action="PARTNER_APPLICATION_SUBMIT",
+                resource_type="PartnerApplication",
+                resource_id=str(app_obj.id),
+                ip_address=get_trusted_client_ip(request),
+                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:500],
+                payload={"applicant_type": app_type, "created": created},
+            )
+
+        return build_success_envelope(
+            {
+                "message": "আপনার শিক্ষক/লেখক আবেদন সফলভাবে জমা হয়েছে! অ্যাডমিন অনুমোদনের পর পার্টনার ড্যাশবোর্ড সক্রিয় হবে।",
+                "application": _serialize_partner_application(app_obj),
+            },
+            request=request,
+        )
+
+    @router.get("/admin/partner-applications", summary="Admin list Teacher/Author/Partner onboarding applications")
+    def admin_list_partner_applications(
+        request,
+        status: Optional[str] = "ALL",
+        applicant_type: Optional[str] = "ALL",
+        search: Optional[str] = None,
+    ):
+        check_capability(request, ("orders.view_order_details", "orders.manage_all", "finance.view_and_refund"))
+        qs = PartnerApplication.objects.select_related("user", "reviewed_by", "created_partner").all().order_by("-created_at")
+        if status and status.upper() != "ALL":
+            qs = qs.filter(status=status.upper())
+        if applicant_type and applicant_type.upper() != "ALL":
+            qs = qs.filter(applicant_type=applicant_type.upper())
+        if search and search.strip():
+            s = search.strip()
+            qs = qs.filter(
+                Q(full_name__icontains=s)
+                | Q(phone__icontains=s)
+                | Q(email__icontains=s)
+                | Q(organization_or_pen_name__icontains=s)
+                | Q(expertise_or_genre__icontains=s)
+            )
+
+        counts = {
+            "total": PartnerApplication.objects.count(),
+            "pending": PartnerApplication.objects.filter(status="PENDING").count(),
+            "approved": PartnerApplication.objects.filter(status="APPROVED").count(),
+            "rejected": PartnerApplication.objects.filter(status="REJECTED").count(),
+        }
+        return build_success_envelope(
+            {
+                "items": [_serialize_partner_application(a) for a in qs[:200]],
+                "counts": counts,
+            },
+            request=request,
+        )
+
+    @router.post("/admin/partner-applications/{app_id}/review", summary="Admin approve or reject a Teacher/Author application")
+    def admin_review_partner_application(request, app_id: str, payload: AdminReviewApplicationIn):
+        admin_user = check_capability(request, ("orders.manage_all", "finance.view_and_refund"))
+        try:
+            uid = uuid.UUID(str(app_id).strip())
+        except (ValueError, TypeError):
+            raise NotFoundException(details={"message": "আবেদনটি পাওয়া যায়নি।"})
+        app_obj = PartnerApplication.objects.select_related("user", "created_partner").filter(id=uid).first()
+        if not app_obj:
+            raise NotFoundException(details={"message": "আবেদনটি পাওয়া যায়নি।"})
+
+        action = (payload.action or "").strip().upper()
+        if action not in {"APPROVE", "REJECT"}:
+            raise PorasunaException(
+                code="INVALID_REVIEW_ACTION",
+                message="অ্যাকশন অবশ্যই APPROVE অথবা REJECT হতে হবে।",
+                status=400,
+            )
+
+        with transaction.atomic():
+            if action == "APPROVE":
+                existing_partner = ReferralPartner.objects.filter(user=app_obj.user).first()
+                if existing_partner:
+                    existing_partner.status = "ACTIVE"
+                    existing_partner.partner_type = app_obj.applicant_type
+                    if not existing_partner.organization_name and app_obj.organization_or_pen_name:
+                        existing_partner.organization_name = app_obj.organization_or_pen_name
+                    existing_partner.save()
+                    partner = existing_partner
+                else:
+                    code = _generate_unique_partner_code(
+                        payload.partner_code,
+                        app_obj.full_name,
+                        app_obj.email,
+                    )
+                    if payload.partner_code and payload.partner_code.strip():
+                        req_code = payload.partner_code.strip().lower()
+                        if ReferralPartner.objects.filter(partner_code__iexact=req_code).exists():
+                            raise PorasunaException(
+                                code="PARTNER_CODE_EXISTS",
+                                message=f"পার্টনার কোড '{req_code}' ইতিমধ্যে ব্যবহৃত হয়েছে।",
+                                status=400,
+                            )
+                        code = req_code
+                    partner = ReferralPartner.objects.create(
+                        partner_code=code,
+                        user=app_obj.user,
+                        display_name=app_obj.full_name,
+                        partner_type=app_obj.applicant_type,
+                        phone=app_obj.phone,
+                        email=app_obj.email,
+                        organization_name=app_obj.organization_or_pen_name,
+                        default_commission_type="PERCENTAGE",
+                        default_commission_rate=payload.default_commission_rate or Decimal("10.00"),
+                        commission_on_link_without_coupon=True,
+                        payout_method=app_obj.payout_method,
+                        payout_account_details={"account": app_obj.payout_account} if app_obj.payout_account else {},
+                        status="ACTIVE",
+                        notes=f"Approved from {app_obj.applicant_type} application",
+                    )
+
+                if app_obj.applicant_type == "AUTHOR" and payload.create_author_profile:
+                    import re
+                    from apps.ebooks.models import EBookAuthor
+
+                    author_name = app_obj.organization_or_pen_name or app_obj.full_name
+                    base_slug = re.sub(r"[^a-z0-9]+", "-", author_name.lower()).strip("-")[:45] or f"author-{str(app_obj.user_id)[:8]}"
+                    slug = base_slug
+                    idx = 1
+                    while EBookAuthor.objects.filter(slug=slug).exists():
+                        slug = f"{base_slug}-{idx}"
+                        idx += 1
+                    EBookAuthor.objects.get_or_create(
+                        name=author_name,
+                        defaults={
+                            "slug": slug,
+                            "bio": app_obj.bio_or_proposal[:1000],
+                            "is_active": True,
+                        },
+                    )
+
+                app_obj.status = "APPROVED"
+                app_obj.created_partner = partner
+                app_obj.reviewed_by = admin_user
+                app_obj.reviewed_at = timezone.now()
+                app_obj.admin_notes = (payload.admin_notes or "").strip()
+                app_obj.save()
+
+                AuditLog.objects.create(
+                    actor_user=admin_user,
+                    action="PARTNER_APPLICATION_APPROVE",
+                    resource_type="PartnerApplication",
+                    resource_id=str(app_obj.id),
+                    ip_address=get_trusted_client_ip(request),
+                    user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:500],
+                    payload={"partner_code": partner.partner_code, "partner_type": partner.partner_type},
+                )
+                msg = f"{app_obj.full_name}-এর আবেদন অনুমোদন করা হয়েছে এবং পার্টনার (@{partner.partner_code}) সক্রিয় হয়েছে।"
+            else:
+                app_obj.status = "REJECTED"
+                app_obj.reviewed_by = admin_user
+                app_obj.reviewed_at = timezone.now()
+                app_obj.admin_notes = (payload.admin_notes or "").strip()
+                app_obj.save()
+
+                AuditLog.objects.create(
+                    actor_user=admin_user,
+                    action="PARTNER_APPLICATION_REJECT",
+                    resource_type="PartnerApplication",
+                    resource_id=str(app_obj.id),
+                    ip_address=get_trusted_client_ip(request),
+                    user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:500],
+                    payload={"admin_notes": app_obj.admin_notes},
+                )
+                msg = f"{app_obj.full_name}-এর আবেদন প্রত্যাখ্যান করা হয়েছে।"
+
+        return build_success_envelope(
+            {
+                "message": msg,
+                "application": _serialize_partner_application(app_obj),
+            },
+            request=request,
+        )

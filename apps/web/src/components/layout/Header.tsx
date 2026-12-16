@@ -16,6 +16,7 @@ import {
   Sparkles,
   BookMarked,
   ArrowRight,
+  GraduationCap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -777,7 +778,15 @@ export function Header() {
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-[#0b836c] transition"
                         >
                           <Sparkles className="h-4 w-4 text-amber-500" />
-                          <span>পার্টনার ড্যাশবোর্ড</span>
+                          <span>{language === "en" ? "Partner Dashboard" : "পার্টনার ড্যাশবোর্ড"}</span>
+                        </Link>
+                        <Link
+                          href="/partner/apply"
+                          onClick={() => setProfileDropdownOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-[#0b836c] transition"
+                        >
+                          <GraduationCap className="h-4 w-4 text-teal-600" />
+                          <span>{language === "en" ? "Teacher / Author Apply" : "শিক্ষক / লেখক আবেদন"}</span>
                         </Link>
                       </div>
 
@@ -919,6 +928,20 @@ export function Header() {
               <span>{t("nav_orders")}</span>
               {isOrdersActive && <span className="h-2 w-2 rounded-full bg-white shadow-sm" />}
             </Link>
+            <Link
+              href="/partner/apply"
+              onClick={() => setMobileMenuOpen(false)}
+              className={mobileNavClass(Boolean(pathname?.startsWith("/partner/apply")))}
+            >
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-4 w-4 text-teal-600" />
+                <span>
+                  {language === "en"
+                    ? "Teacher / Author Registration"
+                    : "শিক্ষক / লেখক হিসেবে নিবন্ধন"}
+                </span>
+              </div>
+            </Link>
           </div>
 
           {/* User Auth Section in Mobile Menu */}
@@ -949,13 +972,23 @@ export function Header() {
                 </button>
               </div>
             ) : (
-              <Link
-                href="/login"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#0b836c] hover:bg-[#075E59] text-white text-sm font-bold shadow-md transition"
-              >
-                <span>{t("nav_login")}</span>
-              </Link>
+              <div className="grid grid-cols-2 gap-2">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#0b836c] hover:bg-[#075E59] text-white text-sm font-bold shadow-md transition"
+                >
+                  <span>{t("nav_login")}</span>
+                </Link>
+                <Link
+                  href="/register?type=TEACHER"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[#075E59] text-xs font-bold transition text-center"
+                >
+                  <GraduationCap className="h-4 w-4 shrink-0" />
+                  <span>{language === "en" ? "Teacher / Author" : "শিক্ষক / লেখক"}</span>
+                </Link>
+              </div>
             )}
           </div>
 

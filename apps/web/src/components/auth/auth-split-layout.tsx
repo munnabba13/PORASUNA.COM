@@ -8,12 +8,19 @@ import {
   GraduationCap,
   ShieldCheck,
   CheckCircle2,
+  PenTool,
+  ArrowRight,
+  UserCheck,
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { useLanguage } from "@/lib/language-context";
 
+export type RegisterAccountRole = "STUDENT" | "TEACHER" | "AUTHOR";
+
 interface AuthSplitLayoutProps {
   mode: "login" | "register";
+  activeRole?: RegisterAccountRole;
+  onSelectRole?: (role: RegisterAccountRole) => void;
   children: React.ReactNode;
 }
 
@@ -40,8 +47,47 @@ const HIGHLIGHTS = [
   },
 ];
 
-export function AuthSplitLayout({ mode, children }: AuthSplitLayoutProps) {
+export function AuthSplitLayout({
+  mode,
+  activeRole = "STUDENT",
+  onSelectRole,
+  children,
+}: AuthSplitLayoutProps) {
   const { language } = useLanguage();
+
+  const renderRoleButton = (
+    role: "TEACHER" | "AUTHOR",
+    labelBn: string,
+    labelEn: string,
+    IconComp: React.ElementType
+  ) => {
+    const isActive = mode === "register" && activeRole === role;
+    const baseCls = `flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer border ${
+      isActive
+        ? "bg-emerald-400 text-slate-950 border-emerald-300 shadow-sm"
+        : "bg-white/10 hover:bg-white/20 text-white border-white/15"
+    }`;
+
+    if (onSelectRole && mode === "register") {
+      return (
+        <button
+          type="button"
+          onClick={() => onSelectRole(isActive ? "STUDENT" : role)}
+          className={baseCls}
+        >
+          <IconComp className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{language === "en" ? labelEn : labelBn}</span>
+        </button>
+      );
+    }
+
+    return (
+      <Link href={`/register?type=${role}`} className={baseCls}>
+        <IconComp className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{language === "en" ? labelEn : labelBn}</span>
+      </Link>
+    );
+  };
 
   return (
     <section className="min-h-[calc(100vh-4.5rem)] w-full bg-[#F0FAF7] relative overflow-hidden flex items-center justify-center py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
@@ -68,18 +114,48 @@ export function AuthSplitLayout({ mode, children }: AuthSplitLayoutProps) {
             </Link>
             <span className="inline-flex items-center gap-1 rounded-full bg-[#E11D48]/15 border border-[#E11D48]/40 px-2.5 py-1 text-[10px] font-bold text-rose-200 shrink-0">
               <Sparkles className="h-3 w-3 text-[#E11D48]" />
-              <span>{mode === "register" ? "নতুন যাত্রা" : "স্বাগতম"}</span>
+              <span>
+                {language === "en"
+                  ? mode === "register"
+                    ? "New Journey"
+                    : "Welcome"
+                  : mode === "register"
+                  ? "নতুন যাত্রা"
+                  : "স্বাগতম"}
+              </span>
             </span>
           </div>
           <div className="relative z-10">
             <h1 className="text-lg font-extrabold tracking-tight text-white">
-              Make Learning Joyful!
+              {language === "en" ? "Make Learning Joyful!" : "পড়া হোক আনন্দে!"}
             </h1>
             <p className="mt-0.5 text-xs text-slate-300 leading-relaxed">
               {language === "en"
                 ? "Your smart digital reading & exam prep journey starts here."
                 : "আপনার ডিজিটাল ই-বুক ও স্মার্ট পড়াশোনার যাত্রা শুরু হোক এখান থেকেই।"}
             </p>
+          </div>
+
+          {/* Mobile Teacher / Author Registration Quick Strip */}
+          <div className="relative z-10 rounded-xl bg-white/[0.08] border border-emerald-400/25 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#D9F5EB]">
+              <span className="inline-flex items-center gap-1.5">
+                <UserCheck className="h-3.5 w-3.5 text-emerald-300" />
+                {language === "en"
+                  ? "Are you a Teacher or Author?"
+                  : "আপনি কি শিক্ষক বা লেখক?"}
+              </span>
+              <Link
+                href="/partner/apply"
+                className="text-[10px] text-emerald-300 hover:underline shrink-0"
+              >
+                {language === "en" ? "Apply Portal →" : "আবেদন পোর্টাল →"}
+              </Link>
+            </div>
+            <div className="flex items-center gap-2">
+              {renderRoleButton("TEACHER", "শিক্ষক নিবন্ধন", "Teacher", GraduationCap)}
+              {renderRoleButton("AUTHOR", "লেখক নিবন্ধন", "Author", PenTool)}
+            </div>
           </div>
         </div>
 
@@ -112,18 +188,60 @@ export function AuthSplitLayout({ mode, children }: AuthSplitLayoutProps) {
               </Link>
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E11D48]/20 border border-[#E11D48]/40 px-2.5 py-1 text-[10px] font-bold text-rose-100">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#E11D48]" />
-                <span>Smart EdTech</span>
+                <span>{language === "en" ? "Smart EdTech" : "স্মার্ট এডটেক"}</span>
               </span>
             </div>
 
             <div className="space-y-2.5">
               <h1 className="text-2xl xl:text-[28px] font-black tracking-tight text-white leading-tight">
-                Make Learning Joyful!
+                {language === "en" ? "Make Learning Joyful!" : "পড়া হোক আনন্দে!"}
               </h1>
               <p className="text-xs xl:text-[13px] text-slate-300 leading-relaxed">
-                Your learning journey starts here. Explore digital books, interactive
-                learning resources, and smart educational experiences with Porasuna.com.
+                {language === "en"
+                  ? "Your learning journey starts here. Explore digital books, interactive learning resources, and smart educational experiences with Porasuna.com."
+                  : "আপনার শেখার নতুন যাত্রা শুরু হোক এখান থেকেই। পড়াশুনা.com-এর সাথে ডিজিটাল বই, ইন্টারঅ্যাক্টিভ লার্নিং রিসোর্স এবং স্মার্ট পড়াশোনার অভিজ্ঞতা উপভোগ করুন।"}
               </p>
+            </div>
+
+            {/* Red-marked area: Teacher & Author Registration Callout Card */}
+            <div className="rounded-2xl bg-gradient-to-br from-emerald-500/15 via-white/[0.06] to-teal-500/10 border border-emerald-400/30 p-4 backdrop-blur-xs space-y-2.5 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#D9F5EB] flex items-center gap-1.5">
+                    <UserCheck className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                    <span>
+                      {language === "en"
+                        ? "Register as Teacher or Author"
+                        : "শিক্ষক বা লেখক হিসেবে নিবন্ধন করুন"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">
+                    {language === "en"
+                      ? "Publish e-books, share courses, or earn referral commissions as an instructor or author."
+                      : "ই-বুক প্রকাশ, কোর্স শেয়ার বা রেফারেল পার্টনার হিসেবে যুক্ত হতে নিচের অপশন বেছে নিন।"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-0.5">
+                {renderRoleButton("TEACHER", "শিক্ষক হিসেবে নিবন্ধন", "Teacher Sign Up", GraduationCap)}
+                {renderRoleButton("AUTHOR", "লেখক হিসেবে নিবন্ধন", "Author Sign Up", PenTool)}
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10px]">
+                <span className="text-slate-300">
+                  {language === "en" ? "Already have an account?" : "ইতিমধ্যে অ্যাকাউন্ট আছে?"}
+                </span>
+                <Link
+                  href="/partner/apply"
+                  className="inline-flex items-center gap-1 font-bold text-emerald-300 hover:text-emerald-200 transition"
+                >
+                  <span>
+                    {language === "en" ? "Teacher / Author Portal" : "সরাসরি আবেদন করুন"}
+                  </span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
             </div>
           </div>
 

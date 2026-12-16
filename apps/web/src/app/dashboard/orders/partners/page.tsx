@@ -17,6 +17,10 @@ import {
   MousePointerClick,
   ShoppingBag,
   Wallet,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  GraduationCap,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import CommerceNavTabs from "@/components/dashboard/orders/CommerceNavTabs";
@@ -76,6 +80,20 @@ export default function AdminReferralPartnersPage() {
   const [userSuggestions, setUserSuggestions] = useState<SuggestedUser[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [activeSuggestField, setActiveSuggestField] = useState<"name" | "user" | null>(null);
+
+  // Teacher / Author Partner Applications state
+  const [activeViewTab, setActiveViewTab] = useState<"PARTNERS" | "APPLICATIONS">("PARTNERS");
+  const [applications, setApplications] = useState<any[]>([]);
+  const [appCounts, setAppCounts] = useState({ total: 0, pending: 0, approved: 0, rejected: 0 });
+  const [appStatusFilter, setAppStatusFilter] = useState<"ALL" | "PENDING" | "APPROVED" | "REJECTED">("PENDING");
+  const [appsLoading, setAppsLoading] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<any | null>(null);
+  const [reviewAction, setReviewAction] = useState<"APPROVE" | "REJECT">("APPROVE");
+  const [reviewPartnerCode, setReviewPartnerCode] = useState("");
+  const [reviewCommissionRate, setReviewCommissionRate] = useState("10");
+  const [reviewCreateAuthor, setReviewCreateAuthor] = useState(true);
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [reviewSaving, setReviewSaving] = useState(false);
 
   useEffect(() => {
     if (!showModal || !activeSuggestField) {
@@ -140,9 +158,74 @@ export default function AdminReferralPartnersPage() {
     }
   }, [searchQuery, typeFilter, statusFilter]);
 
+  const loadApplications = useCallback(async () => {
+    setAppsLoading(true);
+    try {
+      const q = new URLSearchParams();
+      q.set("status", appStatusFilter);
+      const res: any = await apiClient.get(`/admin/partner-applications?${q.toString()}`, {
+        cache: "no-store",
+      });
+      if (res?.success && res.data) {
+        setApplications(Array.isArray(res.data.items) ? res.data.items : []);
+        if (res.data.counts) setAppCounts(res.data.counts);
+      }
+    } catch (err) {
+      console.warn("Failed to load partner applications:", err);
+    } finally {
+      setAppsLoading(false);
+    }
+  }, [appStatusFilter]);
+
   useEffect(() => {
     loadPartners();
   }, [loadPartners]);
+
+  useEffect(() => {
+    loadApplications();
+  }, [loadApplications]);
+
+  const openReviewModal = (app: any, action: "APPROVE" | "REJECT") => {
+    setReviewTarget(app);
+    setReviewAction(action);
+    const seed = (app.email?.split("@")[0] || app.full_name || "partner")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .slice(0, 18);
+    setReviewPartnerCode(seed || "partner");
+    setReviewCommissionRate("10");
+    setReviewCreateAuthor(app.applicant_type === "AUTHOR");
+    setReviewNotes("");
+  };
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setReviewSaving(true);
+    try {
+      const res: any = await apiClient.post(
+        `/admin/partner-applications/${reviewTarget.id}/review`,
+        {
+          action: reviewAction,
+          partner_code: reviewPartnerCode.trim() || undefined,
+          default_commission_rate: parseFloat(reviewCommissionRate || "10") || 10,
+          create_author_profile: reviewAction === "APPROVE" && reviewCreateAuthor,
+          admin_notes: reviewNotes.trim(),
+        }
+      );
+      if (res?.success) {
+        showToast(res.data?.message || "আবেদন রিভিউ সম্পন্ন হয়েছে।");
+        setReviewTarget(null);
+        await Promise.all([loadApplications(), loadPartners()]);
+      } else {
+        alert(res?.error?.message || "অপারেশন ব্যর্থ হয়েছে।");
+      }
+    } catch (err: any) {
+      alert(err?.message || "সার্ভার এরর হয়েছে।");
+    } finally {
+      setReviewSaving(false);
+    }
+  };
 
   const openCreate = () => {
     setEditingPartner(null);
@@ -304,6 +387,187 @@ export default function AdminReferralPartnersPage() {
       </div>
 
       <CommerceNavTabs />
+
+      {/* View Switcher: Active Partners vs Teacher/Author Applications */}
+      <div className="flex flex-wrap items-center gap-2 bg-white rounded-xl border border-slate-200 p-2">
+        <button
+          type="button"
+          onClick={() => setActiveViewTab("PARTNERS")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeViewTab === "PARTNERS"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>সক্রিয় পার্টনার তালিকা ({partners.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveViewTab("APPLICATIONS")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeViewTab === "APPLICATIONS"
+              ? "bg-[#0b836c] text-white shadow-xs"
+              : "text-slate-700 hover:bg-emerald-50"
+          }`}
+        >
+          <GraduationCap className="w-3.5 h-3.5" />
+          <span>শিক্ষক ও লেখক আবেদনসমূহ</span>
+          {appCounts.pending > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                activeViewTab === "APPLICATIONS"
+                  ? "bg-white text-[#0b836c]"
+                  : "bg-amber-100 text-amber-800 border border-amber-300"
+              }`}
+            >
+              {appCounts.pending} পেন্ডিং
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeViewTab === "APPLICATIONS" ? (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "PENDING", label: "অপেক্ষমান", count: appCounts.pending },
+                  { id: "APPROVED", label: "অনুমোদিত", count: appCounts.approved },
+                  { id: "REJECTED", label: "প্রত্যাখ্যাত", count: appCounts.rejected },
+                  { id: "ALL", label: "সবগুলো", count: appCounts.total },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAppStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer flex items-center gap-1.5 ${
+                    appStatusFilter === tab.id
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="text-[10px] opacity-80">({tab.count})</span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={loadApplications}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${appsLoading ? "animate-spin" : ""}`} />
+              <span>রিফ্রেশ</span>
+            </button>
+          </div>
+
+          {appsLoading ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-400">
+              আবেদন তালিকা লোড হচ্ছে...
+            </div>
+          ) : applications.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
+              এই ফিল্টারে কোনো শিক্ষক বা লেখকের আবেদন নেই।
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {applications.map((app) => (
+                <div
+                  key={app.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-sm font-black text-slate-900">{app.full_name}</h3>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            {app.applicant_type}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              app.status === "APPROVED"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : app.status === "PENDING"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-rose-50 text-rose-700 border-rose-200"
+                            }`}
+                          >
+                            {app.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                          {app.phone || "—"} • {app.email || "—"}
+                        </p>
+                      </div>
+                      <span className="text-[10px] text-slate-400 shrink-0">{app.created_at}</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block font-semibold">প্রতিষ্ঠান / কলম-নাম</span>
+                        <span className="font-bold text-slate-800">{app.organization_or_pen_name || "উল্লেখ নেই"}</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block font-semibold">বিষয় / ক্যাটাগরি</span>
+                        <span className="font-bold text-slate-800">{app.expertise_or_genre || "উল্লেখ নেই"}</span>
+                      </div>
+                    </div>
+
+                    {app.bio_or_proposal && (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-700 leading-relaxed">
+                        {app.bio_or_proposal}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                      <span>পেআউট: <strong className="text-slate-700">{app.payout_method}</strong> {app.payout_account ? `(${app.payout_account})` : ""}</span>
+                      {app.portfolio_url && (
+                        <a
+                          href={app.portfolio_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#0b836c] font-bold hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" /> পোর্টফোলিও
+                        </a>
+                      )}
+                      {app.created_partner_code && (
+                        <span className="font-mono text-emerald-700 font-bold">
+                          Partner: @{app.created_partner_code}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {app.status === "PENDING" && (
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openReviewModal(app, "REJECT")}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> প্রত্যাখ্যান
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openReviewModal(app, "APPROVE")}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> অনুমোদন ও পার্টনার তৈরি
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* KPI Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -473,6 +737,112 @@ export default function AdminReferralPartnersPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
+
+      {/* Review Partner Application Modal */}
+      {reviewTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="text-sm font-black text-slate-900">
+                {reviewAction === "APPROVE"
+                  ? `${reviewTarget.full_name}-এর আবেদন অনুমোদন`
+                  : `${reviewTarget.full_name}-এর আবেদন প্রত্যাখ্যান`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={submitReview} className="space-y-3 text-xs">
+              {reviewAction === "APPROVE" && (
+                <>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      পার্টনার কোড (রেফারেল লিংক /ref/...)
+                    </label>
+                    <input
+                      type="text"
+                      value={reviewPartnerCode}
+                      onChange={(e) => setReviewPartnerCode(e.target.value)}
+                      placeholder="e.g. tanvir_sir"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      ডিফল্ট কমিশন হার (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="80"
+                      value={reviewCommissionRate}
+                      onChange={(e) => setReviewCommissionRate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                    />
+                  </div>
+                  {reviewTarget.applicant_type === "AUTHOR" && (
+                    <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={reviewCreateAuthor}
+                        onChange={(e) => setReviewCreateAuthor(e.target.checked)}
+                        className="accent-[#0b836c]"
+                      />
+                      <span>ই-বুক লেখক প্রোফাইল (EBookAuthor) স্বয়ংক্রিয়ভাবে তৈরি করুন</span>
+                    </label>
+                  )}
+                </>
+              )}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  অ্যাডমিন নোট {reviewAction === "REJECT" ? "(আবেদনকারী দেখতে পাবে)" : "(ঐচ্ছিক)"}
+                </label>
+                <textarea
+                  rows={2}
+                  value={reviewNotes}
+                  onChange={(e) => setReviewNotes(e.target.value)}
+                  placeholder="মন্তব্য লিখুন..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setReviewTarget(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 font-bold cursor-pointer"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewSaving}
+                  className={`px-4 py-2 rounded-lg text-white font-bold cursor-pointer ${
+                    reviewAction === "APPROVE"
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-rose-600 hover:bg-rose-700"
+                  }`}
+                >
+                  {reviewSaving
+                    ? "প্রসেস হচ্ছে..."
+                    : reviewAction === "APPROVE"
+                    ? "অনুমোদন নিশ্চিত করুন"
+                    : "প্রত্যাখ্যান নিশ্চিত করুন"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Create / Edit Partner Modal */}
       {showModal && (

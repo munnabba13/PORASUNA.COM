@@ -4647,6 +4647,133 @@ class SmsPaymentWebhookTestCase(TestCase):
             self.assertEqual(r_adm_list.json()["data"]["counts"]["unused"], 2)
 
 
+class PartnerApplicationOnboardingTestCase(TestCase):
+    def setUp(self):
+        from apps.core_platform.tokens import sign_payload
+        self.client = Client()
+        self.admin_role, _ = Role.objects.get_or_create(id="SUPER_ADMIN", defaults={"name": "Super Admin"})
+        self.admin = User.objects.create_user(
+            email="partner_app_admin@porasuna.com",
+            phone="+8801711889900",
+            password="Password@2026",
+            first_name="Admin",
+            is_staff=True,
+            is_superuser=True,
+        )
+        UserRole.objects.create(user=self.admin, role=self.admin_role)
+        self.admin_tok = sign_payload({"sub": str(self.admin.id), "user_id": str(self.admin.id)}, token_type="ACCESS")
+        self.admin_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.admin_tok}"}
+
+        self.teacher = User.objects.create_user(
+            email="teacher_app@porasuna.com",
+            phone="+8801711889901",
+            password="Password@2026",
+            first_name="Tanvir",
+            last_name="Sir",
+        )
+        self.teacher_tok = sign_payload({"sub": str(self.teacher.id), "user_id": str(self.teacher.id)}, token_type="ACCESS")
+        self.teacher_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.teacher_tok}"}
+
+        self.author_user = User.objects.create_user(
+            email="author_app@porasuna.com",
+            phone="+8801711889902",
+            password="Password@2026",
+            first_name="Anisul",
+            last_name="Writer",
+        )
+        self.author_tok = sign_payload({"sub": str(self.author_user.id), "user_id": str(self.author_user.id)}, token_type="ACCESS")
+        self.author_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.author_tok}"}
+
+    def test_teacher_and_author_application_and_admin_approval_lifecycle(self):
+        from apps.commerce.models import PartnerApplication, ReferralPartner
+        from apps.ebooks.models import EBookAuthor
+
+        # 1. Non-admin blocked from admin partner applications endpoint
+        r_forbid = self.client.get("/api/v1/admin/partner-applications", **self.teacher_headers)
+        self.assertEqual(r_forbid.status_code, 403)
+
+        # 2. Teacher submits application -> PENDING
+        r_sub = self.client.post(
+            "/api/v1/partner/apply",
+            data=json.dumps({
+                "applicant_type": "TEACHER",
+                "full_name": "তানভীর স্যার",
+                "organization_or_pen_name": "ঢাকা ফিজিক্স ক্লাব",
+                "expertise_or_genre": "HSC পদার্থবিজ্ঞান",
+                "bio_or_proposal": "৮ বছরের শিক্ষকতার অভিজ্ঞতা",
+                "payout_method": "BKASH",
+                "payout_account": "01711889901",
+            }),
+            content_type="application/json",
+            **self.teacher_headers,
+        )
+        self.assertEqual(r_sub.status_code, 200)
+        teacher_app_id = r_sub.json()["data"]["application"]["id"]
+        self.assertEqual(r_sub.json()["data"]["application"]["status"], "PENDING")
+
+        # 3. Teacher checks own status via /partner/apply/mine
+        r_mine = self.client.get("/api/v1/partner/apply/mine", **self.teacher_headers)
+        self.assertEqual(r_mine.status_code, 200)
+        self.assertFalse(r_mine.json()["data"]["is_partner"])
+        self.assertEqual(r_mine.json()["data"]["application"]["id"], teacher_app_id)
+
+        # 4. Author submits application -> PENDING
+        r_auth_sub = self.client.post(
+            "/api/v1/partner/apply",
+            data=json.dumps({
+                "applicant_type": "AUTHOR",
+                "full_name": "আনিসুল লেখক",
+                "organization_or_pen_name": "আনিসুল প্রকাশনী",
+                "expertise_or_genre": "HSC গণিত গাইড",
+                "bio_or_proposal": "নতুন ডিজিটাল বই প্রকাশ করতে চাই",
+                "payout_method": "NAGAD",
+            }),
+            content_type="application/json",
+            **self.author_headers,
+        )
+        self.assertEqual(r_auth_sub.status_code, 200)
+        author_app_id = r_auth_sub.json()["data"]["application"]["id"]
+
+        # 5. Admin approves Author with create_author_profile=True
+        r_approve = self.client.post(
+            f"/api/v1/admin/partner-applications/{author_app_id}/review",
+            data=json.dumps({
+                "action": "APPROVE",
+                "partner_code": "anisul_writer",
+                "default_commission_rate": 15.0,
+                "create_author_profile": True,
+                "admin_notes": "স্বাগতম!",
+            }),
+            content_type="application/json",
+            **self.admin_headers,
+        )
+        self.assertEqual(r_approve.status_code, 200)
+        self.assertEqual(r_approve.json()["data"]["application"]["status"], "APPROVED")
+        self.assertEqual(r_approve.json()["data"]["application"]["created_partner_code"], "anisul_writer")
+        self.assertTrue(ReferralPartner.objects.filter(user=self.author_user, partner_code="anisul_writer", status="ACTIVE").exists())
+        self.assertTrue(EBookAuthor.objects.filter(name="আনিসুল প্রকাশনী").exists())
+
+        # Approved author now sees is_partner=True on /partner/overview
+        r_ov = self.client.get("/api/v1/partner/overview", **self.author_headers)
+        self.assertEqual(r_ov.status_code, 200)
+        self.assertTrue(r_ov.json()["data"]["is_partner"])
+
+        # 6. Admin rejects Teacher application with reason
+        r_reject = self.client.post(
+            f"/api/v1/admin/partner-applications/{teacher_app_id}/review",
+            data=json.dumps({
+                "action": "REJECT",
+                "admin_notes": "দয়া করে পোর্টফোলিও লিংক যোগ করুন",
+            }),
+            content_type="application/json",
+            **self.admin_headers,
+        )
+        self.assertEqual(r_reject.status_code, 200)
+        self.assertEqual(r_reject.json()["data"]["application"]["status"], "REJECTED")
+        self.assertEqual(PartnerApplication.objects.get(id=teacher_app_id).admin_notes, "দয়া করে পোর্টফোলিও লিংক যোগ করুন")
+
+
+
 
 
 

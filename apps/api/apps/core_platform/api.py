@@ -27,6 +27,7 @@ from apps.core_platform.cms_settings import (
 from apps.core_platform.outbox import process_single_outbox_event, process_pending_outbox_events
 from apps.users_auth.api import check_admin_permission, check_capability, get_client_ip, _normalize_ip_address
 from apps.users_auth.models import User
+from apps.core_platform.testimonials import router as testimonials_router
 
 _SENSITIVE_SETTING_FRAGMENTS = ("secret", "private_key", "password", "webhook", "api_key", "token")
 
@@ -47,6 +48,7 @@ def _ensure_safe_public_setting(setting_id: str, is_public: bool) -> None:
         )
 
 router = Router()
+router.add_router("", testimonials_router)
 
 class TestMutationSchema(Schema):
     action: str

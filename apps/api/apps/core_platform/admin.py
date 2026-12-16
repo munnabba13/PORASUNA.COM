@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 from django.contrib import admin
-from .models import AuditLog, PlatformSetting, TransactionalOutboxEvent
+from .models import AuditLog, PlatformSetting, TransactionalOutboxEvent, StudentTestimonial
 
 
 @admin.register(AuditLog)
@@ -38,3 +38,12 @@ class TransactionalOutboxEventAdmin(admin.ModelAdmin):
     readonly_fields = ('id', 'created_at', 'dispatched_at')
     date_hierarchy = 'created_at'
     ordering = ('-created_at',)
+
+
+@admin.register(StudentTestimonial)
+class StudentTestimonialAdmin(admin.ModelAdmin):
+    list_display = ('student_name', 'rating', 'status', 'is_active', 'is_featured', 'display_order', 'created_at')
+    list_filter = ('status', 'is_active', 'is_featured', 'rating', 'created_at')
+    search_fields = ('student_name', 'student_name_en', 'role_label', 'quote', 'user__email', 'user__phone')
+    readonly_fields = ('id', 'created_at', 'updated_at', 'moderated_at')
+    ordering = ('display_order', '-is_featured', '-created_at')

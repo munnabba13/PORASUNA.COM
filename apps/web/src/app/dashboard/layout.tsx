@@ -63,6 +63,7 @@ import {
   PieChart,
   Layout,
   Bell,
+  MessageSquareQuote,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { useLanguage } from "@/lib/language-context";
@@ -182,6 +183,7 @@ const PORASUNA_CATALOG_SECTIONS: CatalogSection[] = [
       { name: "ই-বুক ক্যাটালগ ডিসপ্লে (E-Books Display)", url: "/dashboard/frontend/ebooks-config", icon: BookOpen },
       { name: "অ্যানাউন্সমেন্ট ও নোটিশ (Announcements)", url: "/dashboard/frontend/announcements", icon: Bell },
       { name: "কাউন্টার ও স্ট্যাটাস (Stats Counters)", url: "/dashboard/frontend/stats", icon: BarChart3 },
+      { name: "পাঠকদের প্রতিক্রিয়া (Testimonials)", url: "/dashboard/frontend/testimonials", icon: MessageSquareQuote },
       { name: "ফুটার ও কন্টাক্ট ইনফো (Footer & Branding)", url: "/dashboard/frontend/footer", icon: Globe },
     ],
   },

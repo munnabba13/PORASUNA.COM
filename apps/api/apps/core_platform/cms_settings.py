@@ -17,6 +17,7 @@ VALID_ANNOUNCEMENT_SCOPES = {"sitewide", "homepage_only"}
 VALID_ANNOUNCEMENT_ANIMATIONS = {"static", "marquee", "pulse"}
 VALID_STATS_THEMES = {"cosmic", "emerald", "cards"}
 VALID_STAT_METRICS = {"total_users", "published_ebooks", "completed_orders", "active_combos"}
+VALID_TESTIMONIAL_THEMES = {"cards", "spotlight", "dark"}
 BENGALI_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 
 
@@ -710,6 +711,57 @@ def validate_bkash_live_setting(value: Any) -> Dict[str, Any]:
     return {"enabled": enabled}
 
 
+def validate_testimonials_setting(value: Any) -> Dict[str, Any]:
+    """Validates and normalizes `frontend_testimonials` CMS section configuration."""
+    cleaned = _require_dict(value, "প্রতিক্রিয়া সেকশন কনফিগ ফরম্যাট সঠিক নয়।", "INVALID_TESTIMONIALS_CONFIG")
+    cleaned["enabled"] = bool(cleaned.get("enabled", True))
+    cleaned["allow_student_submissions"] = bool(cleaned.get("allow_student_submissions", True))
+    cleaned["auto_approve"] = bool(cleaned.get("auto_approve", False))
+    cleaned["require_purchase"] = bool(cleaned.get("require_purchase", False))
+
+    title = str(cleaned.get("title", "") or "").strip()
+    if not title:
+        raise PorasunaException(
+            message="প্রতিক্রিয়া সেকশনের মূল শিরোনাম (বাংলা) খালি রাখা যাবে না।",
+            code="EMPTY_TESTIMONIALS_TITLE",
+            status=400,
+        )
+    cleaned["title"] = title
+
+    for str_key in ("tag", "tag_en", "title_en", "subtitle", "subtitle_en"):
+        if str_key in cleaned and cleaned[str_key] is not None:
+            cleaned[str_key] = str(cleaned[str_key]).strip()
+        elif str_key not in cleaned:
+            cleaned[str_key] = ""
+
+    theme = str(cleaned.get("theme_style", "cards") or "cards").strip()
+    if theme not in VALID_TESTIMONIAL_THEMES:
+        raise PorasunaException(
+            message="থিম স্টাইল অবশ্যই cards, spotlight অথবা dark হতে হবে।",
+            code="INVALID_TESTIMONIALS_THEME",
+            status=400,
+        )
+    cleaned["theme_style"] = theme
+
+    raw_max = cleaned.get("max_homepage_items", 6)
+    try:
+        max_items = int(raw_max)
+    except (TypeError, ValueError):
+        raise PorasunaException(
+            message="হোমপেজে প্রদর্শিত প্রতিক্রিয়ার সংখ্যা অবশ্যই একটি পূর্ণসংখ্যা হতে হবে।",
+            code="INVALID_TESTIMONIALS_LIMIT",
+            status=400,
+        )
+    if not (1 <= max_items <= 12):
+        raise PorasunaException(
+            message="হোমপেজে প্রদর্শিত প্রতিক্রিয়ার সংখ্যা ১ থেকে ১২-এর মধ্যে হতে হবে।",
+            code="INVALID_TESTIMONIALS_LIMIT",
+            status=400,
+        )
+    cleaned["max_homepage_items"] = max_items
+    return cleaned
+
+
 SETTING_VALIDATORS: Dict[str, Callable[[Any], Dict[str, Any]]] = {
     "frontend_hero_slides": validate_hero_slides_setting,
     "payment_gateways_config": validate_payment_gateways_setting,
@@ -717,6 +769,7 @@ SETTING_VALIDATORS: Dict[str, Callable[[Any], Dict[str, Any]]] = {
     "frontend_announcements": validate_announcements_setting,
     "frontend_stats_counters": validate_stats_counters_setting,
     "frontend_footer_config": validate_footer_config_setting,
+    "frontend_testimonials": validate_testimonials_setting,
     "bkash_live_enabled": validate_bkash_live_setting,
 }
 
@@ -931,6 +984,24 @@ FRONTEND_CMS_DEFAULTS: Dict[str, Dict[str, Any]] = {
             "badge2_text_en": "Verified bKash Gateway",
             "badge3_text": "স্মার্ট ২-ডিভাইস সিঙ্ক",
             "badge3_text_en": "Smart 2-Device Cloud Sync",
+        },
+    },
+    "frontend_testimonials": {
+        "description": "পাঠকদের প্রতিক্রিয়া (Student Testimonials) সেকশন ও মডারেশন নীতি",
+        "is_public": True,
+        "value": {
+            "enabled": True,
+            "tag": "পাঠকদের প্রতিক্রিয়া",
+            "tag_en": "Reader Reviews",
+            "title": "শিক্ষার্থীরা পড়াশুনা.com নিয়ে কী বলছে?",
+            "title_en": "What Students Are Saying About Porasuna.com",
+            "subtitle": "সারা দেশের হাজারো শিক্ষার্থী ও অভিভাবকের বাস্তব অভিজ্ঞতা",
+            "subtitle_en": "Real reading experiences from students across Bangladesh",
+            "theme_style": "cards",
+            "max_homepage_items": 6,
+            "allow_student_submissions": True,
+            "auto_approve": False,
+            "require_purchase": False,
         },
     },
 }

@@ -1440,3 +1440,75 @@ class IncomingSmsPayment(models.Model):
     def __str__(self):
         amt = f"BDT {self.amount}" if self.amount is not None else "N/A"
         return f"{self.provider} SMS [{self.trx_id or 'UNPARSED'}] ({amt}) - {self.status}"
+
+
+class PartnerApplication(models.Model):
+    """
+    Self-service onboarding applications for Teachers, Authors, Institutions,
+    and Content Creators requesting a Partner / Author account.
+    """
+    APPLICANT_TYPES = [
+        ('TEACHER', 'শিক্ষক / ইনস্ট্রাক্টর (Teacher / Instructor)'),
+        ('AUTHOR', 'লেখক (Author / Writer)'),
+        ('INSTITUTION', 'শিক্ষা প্রতিষ্ঠান (Educational Institution)'),
+        ('YOUTUBER', 'ইউটিউবার / কনটেন্ট ক্রিয়েটর (YouTuber / Creator)'),
+    ]
+    PAYOUT_METHODS = [
+        ('BKASH', 'বিকাশ (bKash)'),
+        ('NAGAD', 'নগদ (Nagad)'),
+        ('BANK', 'ব্যাংক ট্রান্সফার (Bank Transfer)'),
+    ]
+    STATUS_CHOICES = [
+        ('PENDING', 'অপেক্ষমান (Pending Review)'),
+        ('APPROVED', 'অনুমোদিত (Approved)'),
+        ('REJECTED', 'প্রত্যাখ্যাত (Rejected)'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='partner_applications',
+    )
+    applicant_type = models.CharField(max_length=30, choices=APPLICANT_TYPES, default='TEACHER', db_index=True)
+    full_name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=32, blank=True, default='')
+    email = models.EmailField(blank=True, default='')
+    organization_or_pen_name = models.CharField(max_length=200, blank=True, default='')
+    expertise_or_genre = models.CharField(max_length=200, blank=True, default='')
+    bio_or_proposal = models.TextField(blank=True, default='')
+    portfolio_url = models.CharField(max_length=500, blank=True, default='')
+    payout_method = models.CharField(max_length=30, choices=PAYOUT_METHODS, default='BKASH')
+    payout_account = models.CharField(max_length=64, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING', db_index=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reviewed_partner_applications',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    admin_notes = models.TextField(blank=True, default='')
+    created_partner = models.ForeignKey(
+        ReferralPartner,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='source_applications',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'partner_applications'
+        ordering = ['-created_at']
+        verbose_name = 'শিক্ষক ও লেখক আবেদন (Partner Application)'
+        verbose_name_plural = 'শিক্ষক ও লেখক আবেদনসমূহ (Partner Applications)'
+        indexes = [
+            models.Index(fields=['status', 'applicant_type', '-created_at'], name='idx_partner_app_status'),
+            models.Index(fields=['user', '-created_at'], name='idx_partner_app_user'),
+        ]
+
+    def __str__(self):
+        return f"{self.full_name} ({self.applicant_type} - {self.status})"

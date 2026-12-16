@@ -107,14 +107,23 @@ export default function PartnerDashboardPage() {
         <Users className="w-12 h-12 text-amber-500 mx-auto" />
         <h1 className="text-xl font-black text-slate-900">আপনার অ্যাকাউন্টে কোনো পার্টনার প্রোফাইল যুক্ত নেই</h1>
         <p className="text-xs text-slate-500 leading-relaxed">
-          শিক্ষক, লেখক, শিক্ষার্থী বা প্রমোটার পার্টনার প্রোগ্রামে যুক্ত হতে প্ল্যাটফর্ম অ্যাডমিনের সাথে যোগাযোগ করুন।
+          শিক্ষক, লেখক, শিক্ষার্থী বা প্রমোটার পার্টনার প্রোগ্রামে যুক্ত হতে এখনই অনলাইনে আবেদন জমা দিন অথবা প্ল্যাটফর্ম অ্যাডমিনের সাথে যোগাযোগ করুন।
         </p>
-        <Link
-          href="/ebooks"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
-        >
-          <span>ই-বুক স্টোরে ফিরে যান</span>
-        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          <Link
+            href="/partner/apply"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0b836c] hover:bg-[#075e59] text-white text-xs font-bold"
+          >
+            <span>শিক্ষক / লেখক হিসেবে আবেদন করুন</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+          <Link
+            href="/ebooks"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+          >
+            <span>ই-বুক স্টোরে ফিরে যান</span>
+          </Link>
+        </div>
       </div>
     );
   }

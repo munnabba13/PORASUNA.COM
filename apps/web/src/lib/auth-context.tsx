@@ -16,6 +16,7 @@ import {
   getAccessToken,
   getRefreshToken,
   getStoredUserInfo,
+  isAdminOrStaffUser,
   isSessionPersistent,
   persistAuthSession,
   setStoredUserInfo,
@@ -293,10 +294,7 @@ export function usePostAuthFlow() {
         }
       }
 
-      const isAdminUser =
-        Boolean(effectiveUser?.is_staff || effectiveUser?.is_superuser) ||
-        (Array.isArray(effectiveUser?.roles) && effectiveUser.roles.includes("ADMIN"));
-      if (isAdminUser) {
+      if (isAdminOrStaffUser(effectiveUser)) {
         router.push("/dashboard");
         return;
       }

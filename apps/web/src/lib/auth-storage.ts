@@ -30,6 +30,18 @@ export interface StoredAuthUser {
   [key: string]: any;
 }
 
+/**
+ * Returns true when the authenticated user has admin/staff privileges
+ * and should not be blocked by student/customer onboarding prompts.
+ */
+export function isAdminOrStaffUser(user?: StoredAuthUser | null): boolean {
+  if (!user) return false;
+  return (
+    Boolean(user.is_staff || user.is_superuser) ||
+    (Array.isArray(user.roles) && user.roles.includes("ADMIN"))
+  );
+}
+
 function getStorage(persistent: boolean): Storage | null {
   if (typeof window === "undefined") return null;
   return persistent ? window.localStorage : window.sessionStorage;

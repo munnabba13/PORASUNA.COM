@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient, PorasunaApiError } from "@/lib/api-client";
 import { useAuth, usePostAuthFlow } from "@/lib/auth-context";
+import { isAdminOrStaffUser } from "@/lib/auth-storage";
 import { buildAuthRouteWithParams } from "@/lib/redirect-utils";
 import { getDeviceFingerprint, getDeviceName } from "@/lib/fingerprint";
 import { OTPModal } from "./otp-modal";
@@ -102,7 +103,7 @@ export function RegisterForm() {
   const allPasswordRulesPassed = passedRulesCount === passwordRules.length;
 
   const handleSocialAuthSuccess = async (data: any) => {
-    if (data?.user && !data.user.phone) {
+    if (data?.user && !data.user.phone && !isAdminOrStaffUser(data.user)) {
       setPendingGoogleAuth(data);
       setPhoneModalOpen(true);
       return;

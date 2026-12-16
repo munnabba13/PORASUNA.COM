@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient, PorasunaApiError } from "@/lib/api-client";
 import { usePostAuthFlow } from "@/lib/auth-context";
+import { isAdminOrStaffUser } from "@/lib/auth-storage";
 import { getDeviceFingerprint, getDeviceName } from "@/lib/fingerprint";
 import { DeviceSwapModal } from "./device-swap-modal";
 import { OTPModal } from "./otp-modal";
@@ -249,7 +250,7 @@ export function LoginForm() {
   };
 
   const handleAuthSuccess = async (data: any) => {
-    if (data?.user && !data.user.phone) {
+    if (data?.user && !data.user.phone && !isAdminOrStaffUser(data.user)) {
       setPendingAuthData(data);
       setPhoneModalUserEmail(data.user.email);
       setPhoneModalOpen(true);

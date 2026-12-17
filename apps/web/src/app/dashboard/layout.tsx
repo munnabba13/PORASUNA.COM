@@ -554,6 +554,74 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }, [searchFilter]);
 
+  const sidebarColorOptions = [
+    {
+      id: "white" as const,
+      icon: "⚪",
+      label: language === "en" ? "White" : "হোয়াইট",
+      title: "হোয়াইট / লাইট মোড (Clean White & Slate)",
+      activeClass: "bg-[#0b836c] text-white shadow-xs",
+    },
+    {
+      id: "emerald" as const,
+      icon: "🌿",
+      label: language === "en" ? "Emerald" : "পান্না",
+      title: "পান্না মোড (Emerald Prestige)",
+      activeClass: "bg-gradient-to-r from-emerald-400 to-teal-300 text-slate-950 shadow-xs ring-1 ring-emerald-300/50",
+    },
+    {
+      id: "violet" as const,
+      icon: "🔮",
+      label: language === "en" ? "Violet" : "ভায়োলেট",
+      title: "ভায়োলেট মোড (Royal Obsidian)",
+      activeClass: "bg-gradient-to-r from-violet-400 to-fuchsia-400 text-slate-950 shadow-xs ring-1 ring-violet-300/50",
+    },
+  ];
+
+  const themeOptions = [
+    { id: "light" as const, icon: Sun, title: "লাইট থিম (Light)" },
+    { id: "dark" as const, icon: Moon, title: "ডার্ক থিম (Dark)" },
+    { id: "navy" as const, icon: Palette, title: "নেভি থিম (Navy)" },
+  ];
+
+  const renderSidebarColorButtons = (compact = false) =>
+    sidebarColorOptions.map((opt) => (
+      <button
+        key={opt.id}
+        type="button"
+        onClick={() => handleSidebarColorChange(opt.id)}
+        title={opt.title}
+        aria-label={opt.title}
+        className={`flex items-center gap-1 sm:gap-1.5 ${
+          compact ? "px-2 py-1 rounded-md text-xs" : "px-2 sm:px-2.5 py-1 rounded-lg text-xs font-bold"
+        } transition cursor-pointer ${
+          sidebarColor === opt.id ? opt.activeClass : sb.badgePillInactive
+        }`}
+      >
+        <span>{opt.icon}</span>
+        {!compact && <span className="text-[11px] font-extrabold hidden sm:inline">{opt.label}</span>}
+      </button>
+    ));
+
+  const renderThemeButtons = (compact = false) =>
+    themeOptions.map((opt) => {
+      const TIcon = opt.icon;
+      return (
+        <button
+          key={opt.id}
+          type="button"
+          onClick={() => handleThemeChange(opt.id)}
+          title={opt.title}
+          aria-label={opt.title}
+          className={`p-1.5 ${compact ? "rounded-md" : "rounded-lg"} transition cursor-pointer ${
+            theme === opt.id ? sb.themeBtnActive : sb.themeBtnInactive
+          }`}
+        >
+          <TIcon className="w-3.5 h-3.5" />
+        </button>
+      );
+    });
+
   return (
     <div
       data-dashboard-theme={theme}
@@ -1127,15 +1195,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto min-h-screen">
         {/* Top Navbar Header */}
         <header
-          className={`dashboard-header h-16 border-b px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs transition-colors duration-200 ${sb.navbar}`}
+          className={`dashboard-header h-16 border-b px-3 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-xs transition-colors duration-200 ${sb.navbar}`}
         >
           {/* Left: Mobile Drawer Trigger, Desktop Sidebar Toggle & Brand Title */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {/* Mobile menu button */}
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className={`p-2 rounded-lg border md:hidden transition shrink-0 ${sb.navBtn}`}
               title="Open Navigation"
+              aria-label="Open Navigation"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -1162,7 +1232,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </Link>
               <span className={`hidden sm:inline ${sb.titleDivider}`}>|</span>
               <span
-                className={`text-xs font-bold truncate tracking-wide ${sb.titleText}`}
+                className={`hidden sm:inline text-xs font-bold truncate tracking-wide ${sb.titleText}`}
               >
                 {language === "en" ? "Control Panel" : "কন্ট্রোল প্যানেল"}
               </span>
@@ -1181,17 +1251,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
 
           {/* Right: Language Toggle, Drawer Color Modes, Theme Switchers, Live Clock, Admin Profile */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Language Switcher Pill (Bangla / English) */}
             <button
               type="button"
               onClick={() => toggleLanguage()}
-              className={`flex items-center p-1 rounded-xl border gap-0.5 shadow-2xs transition backdrop-blur-md cursor-pointer select-none ${sb.badgePillBg}`}
+              className={`flex items-center p-0.5 sm:p-1 rounded-xl border gap-0.5 shadow-2xs transition backdrop-blur-md cursor-pointer select-none ${sb.badgePillBg}`}
               title="ভাষা পরিবর্তন করুন / Switch Language (বাং / EN)"
               aria-label="Switch Language"
             >
               <span
-                className={`px-2 py-1 rounded-lg text-[11px] transition-all duration-200 leading-none ${
+                className={`px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] transition-all duration-200 leading-none ${
                   language === "bn"
                     ? sb.badgePillActive
                     : sb.badgePillInactive
@@ -1200,7 +1270,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 বাং
               </span>
               <span
-                className={`px-2 py-1 rounded-lg text-[11px] transition-all duration-200 leading-none ${
+                className={`px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] transition-all duration-200 leading-none ${
                   language === "en"
                     ? sb.badgePillActive
                     : sb.badgePillInactive
@@ -1211,81 +1281,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </button>
 
             {/* 3 DISTINCT DRAWER / NAVBAR COLOR MODES: White Clean, Emerald & Violet */}
-            <div className={`flex items-center p-1 rounded-xl border gap-1 shadow-2xs transition backdrop-blur-md ${sb.badgePillBg}`}>
-              <button
-                onClick={() => handleSidebarColorChange("white")}
-                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  sidebarColor === "white"
-                    ? "bg-[#0b836c] text-white shadow-xs"
-                    : sb.badgePillInactive
-                }`}
-                title="হোয়াইট / লাইট মোড (Clean White & Slate)"
-              >
-                <span>⚪</span>
-                <span className="text-[11px] font-extrabold hidden sm:inline">
-                  {language === "en" ? "White" : "হোয়াইট"}
-                </span>
-              </button>
-
-              <button
-                onClick={() => handleSidebarColorChange("emerald")}
-                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  sidebarColor === "emerald"
-                    ? "bg-gradient-to-r from-emerald-400 to-teal-300 text-slate-950 shadow-xs ring-1 ring-emerald-300/50"
-                    : sb.badgePillInactive
-                }`}
-                title="পান্না মোড (Emerald Prestige)"
-              >
-                <span>🌿</span>
-                <span className="text-[11px] font-extrabold hidden sm:inline">
-                  {language === "en" ? "Emerald" : "পান্না"}
-                </span>
-              </button>
-
-              <button
-                onClick={() => handleSidebarColorChange("violet")}
-                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  sidebarColor === "violet"
-                    ? "bg-gradient-to-r from-violet-400 to-fuchsia-400 text-slate-950 shadow-xs ring-1 ring-violet-300/50"
-                    : sb.badgePillInactive
-                }`}
-                title="ভায়োলেট মোড (Royal Obsidian)"
-              >
-                <span>🔮</span>
-                <span className="text-[11px] font-extrabold hidden sm:inline">
-                  {language === "en" ? "Violet" : "ভায়োলেট"}
-                </span>
-              </button>
+            <div className={`hidden md:flex items-center p-1 rounded-xl border gap-1 shadow-2xs transition backdrop-blur-md ${sb.badgePillBg}`}>
+              {renderSidebarColorButtons()}
             </div>
 
             {/* Dashboard Theme Toggle: Light / Dark / Navy */}
-            <div className={`flex items-center p-1 rounded-xl border gap-0.5 shadow-2xs backdrop-blur-md ${sb.badgePillBg}`}>
-              {(
-                [
-                  { id: "light", icon: Sun, title: "লাইট থিম (Light)" },
-                  { id: "dark", icon: Moon, title: "ডার্ক থিম (Dark)" },
-                  { id: "navy", icon: Palette, title: "নেভি থিম (Navy)" },
-                ] as const
-              ).map((opt) => {
-                const TIcon = opt.icon;
-                const active = theme === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleThemeChange(opt.id)}
-                    title={opt.title}
-                    aria-label={opt.title}
-                    className={`p-1.5 rounded-lg transition cursor-pointer ${
-                      active
-                        ? sb.themeBtnActive
-                        : sb.themeBtnInactive
-                    }`}
-                  >
-                    <TIcon className="w-3.5 h-3.5" />
-                  </button>
-                );
-              })}
+            <div className={`hidden md:flex items-center p-1 rounded-xl border gap-0.5 shadow-2xs backdrop-blur-md ${sb.badgePillBg}`}>
+              {renderThemeButtons()}
             </div>
 
             {/* Live Digital Clock (Harmonious Theme & High Contrast) */}
@@ -1344,6 +1346,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <div className={`mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${sidebarColor === "white" ? "bg-emerald-50 text-[#075E59] border border-emerald-200" : "bg-emerald-500/20 text-emerald-300"}`}>
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                       <span>{language === "en" ? "Super Admin • Active" : "সুপার অ্যাডমিন • অ্যাক্টিভ"}</span>
+                    </div>
+                  </div>
+
+                  {/* Mobile-only Appearance & Drawer Controls (kept out of crowded mobile top bar) */}
+                  <div
+                    className={`md:hidden px-4 py-2.5 border-b space-y-2 ${
+                      theme === "dark" || theme === "navy" ? "border-slate-700/80" : "border-slate-100"
+                    }`}
+                  >
+                    <div className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+                      {language === "en" ? "Appearance" : "থিম ও কালার"}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className={`flex items-center p-0.5 rounded-lg border gap-0.5 ${sb.badgePillBg}`}>
+                        {renderSidebarColorButtons(true)}
+                      </div>
+                      <div className={`flex items-center p-0.5 rounded-lg border gap-0.5 ${sb.badgePillBg}`}>
+                        {renderThemeButtons(true)}
+                      </div>
                     </div>
                   </div>
 

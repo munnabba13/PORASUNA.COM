@@ -307,6 +307,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     isOfflinePlayback,
     setIsOfflinePlayback,
     saveForOffline,
+    ensureAutoSaved,
     removeOfflineCopy,
   } = useOfflineBookVault({
     ebookId,
@@ -315,6 +316,13 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     title: title || "ডিজিটাল ই-বুক",
     fileFormat: "pdf",
   });
+
+  const ensureAutoSavedRef = useRef(ensureAutoSaved);
+  ensureAutoSavedRef.current = ensureAutoSaved;
+  const titleRef = useRef(title || "ডিজিটাল ই-বুক");
+  titleRef.current = title || "ডিজিটাল ই-বুক";
+  const watermarkTextRef = useRef(watermarkText);
+  watermarkTextRef.current = watermarkText;
 
   const handleToggleOfflineSave = useCallback(async () => {
     try {
@@ -886,6 +894,32 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
               const plainBytes = await fetchDecryptedBookBytes(session, fingerprint);
               if (isCancelled) return;
               doc = await openPdfFromBytes(plainBytes);
+            }
+
+            // Auto-save encrypted copy in background on first online load (respects explicit user delete)
+            if (!isCancelled && !isSample && !isAdminPreview && doc) {
+              const activeDoc = doc;
+              void ensureAutoSavedRef.current({
+                getPlaintextBytes: async () => {
+                  if (pdfBytesRef.current) return pdfBytesRef.current;
+                  try {
+                    const data = await activeDoc.getData();
+                    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+                    pdfBytesRef.current = bytes;
+                    return bytes;
+                  } catch {
+                    const bytes = await fetchDecryptedBookBytes(session, fingerprint);
+                    pdfBytesRef.current = bytes;
+                    return bytes;
+                  }
+                },
+                fileIdOverride: session.fileId || fileId,
+                titleOverride: titleRef.current,
+                readerIdentity: session.readerIdentity || "",
+                forensicMeta: session.forensicMeta || null,
+                watermarkText: watermarkTextRef.current,
+                fingerprint,
+              });
             }
           } catch (onlineErr) {
             if (!isAdminPreview) {

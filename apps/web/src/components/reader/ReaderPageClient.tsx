@@ -5,6 +5,7 @@ import { CanvasReader } from "./CanvasReader";
 import { HtmlReader } from "./HtmlReader";
 import { apiClient } from "@/lib/api-client";
 import { getAccessToken, setStoredUserInfo } from "@/lib/auth-storage";
+import { hasOfflineBook } from "@/lib/offline-vault";
 import { usePlatformSettings } from "@/lib/platform-settings-context";
 import { Loader2 } from "lucide-react";
 
@@ -79,7 +80,35 @@ export function ReaderPageClient({
       } catch { }
     }
 
+    async function applyOfflineMetaFallback(): Promise<boolean> {
+      try {
+        const offline = await hasOfflineBook({
+          ebookId,
+          fileId: targetFileId,
+          isSample: targetIsSample,
+        });
+        if (!offline) return false;
+        if (offline.title) setTitle(offline.title);
+        if (offline.fileFormat) setFileFormat(offline.fileFormat.toLowerCase());
+        if (offline.fileId && !targetFileId) setActiveFileId(offline.fileId);
+        setActiveIsSample(Boolean(offline.isSample));
+        setActiveAdminPreview(false);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     async function loadBookMeta() {
+      // If browser explicitly reports offline, mount the saved vault copy immediately.
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const foundOffline = await applyOfflineMetaFallback();
+        if (foundOffline) {
+          setLoading(false);
+          return;
+        }
+      }
+
       try {
         const detailQuery = new URLSearchParams();
         if (targetFileId) detailQuery.set("file_id", targetFileId);
@@ -122,8 +151,11 @@ export function ReaderPageClient({
           }
         }
       } catch (err) {
-        // Fallback gracefully
-        console.warn("Could not load ebook metadata for reader:", err);
+        // Fallback to offline vault metadata so HTML books mount HtmlReader instead of defaulting to PDF
+        const foundOffline = await applyOfflineMetaFallback();
+        if (!foundOffline) {
+          console.warn("Could not load ebook metadata for reader:", err);
+        }
       } finally {
         setLoading(false);
       }

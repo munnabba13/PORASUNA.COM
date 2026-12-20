@@ -16,10 +16,16 @@ import {
   MessagesSquare,
   Zap,
   Sparkles,
+  Download,
 } from "lucide-react";
 import { toBengaliNumerals } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { getDeviceFingerprint } from "@/lib/fingerprint";
+import {
+  getCachedAudioBlob,
+  getOfflineAudioStatsForBook,
+  putCachedAudioBlob,
+} from "@/lib/offline-audio-cache";
 import {
   ReadableChunk,
   ReadablePageContent,
@@ -148,8 +154,13 @@ export function AudioTtsBar({
   const [readingMode, setReadingMode] = useState<TtsReadingMode>("reading");
   const [modeEngine, setModeEngine] = useState<"standard" | "gemini-ai" | "smart-local">("standard");
   const [isPreparingMode, setIsPreparingMode] = useState<boolean>(false);
+  const [offlineAudioCount, setOfflineAudioCount] = useState<number>(0);
+  const [isSavingPageAudio, setIsSavingPageAudio] = useState<boolean>(false);
+  const [savingAudioProgress, setSavingAudioProgress] = useState<string>("");
 
   const isPlayingRef = useRef(false);
+  const lastCloudErrorRef = useRef<"auth" | "forbidden" | "rate_limit" | "offline" | "unavailable" | null>(null);
+  const saveAudioAbortRef = useRef<boolean>(false);
   const rateRef = useRef(rate);
   const voiceGenderRef = useRef<TtsVoiceGender>("female");
   const dialogueDuetRef = useRef<boolean>(false);
@@ -296,11 +307,45 @@ export function AudioTtsBar({
     };
   }, [isOpen, stopSpeech, isSpeechSynthSupported]);
 
+  const storeInMemoryAudioCache = useCallback((cacheKey: string, url: string) => {
+    const cache = audioCacheRef.current;
+    cache.set(cacheKey, url);
+    while (cache.size > MAX_AUDIO_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldUrl = cache.get(oldestKey);
+        cache.delete(oldestKey);
+        if (oldUrl) {
+          try {
+            URL.revokeObjectURL(oldUrl);
+          } catch {}
+        }
+      } else {
+        break;
+      }
+    }
+  }, []);
+
+  // Load persisted offline audio clip count for this book whenever bar opens
+  useEffect(() => {
+    if (!isOpen || !ebookId) return;
+    let cancelled = false;
+    void getOfflineAudioStatsForBook(ebookId).then((stats) => {
+      if (!cancelled) setOfflineAudioCount(stats.count);
+    });
+    return () => {
+      cancelled = true;
+      saveAudioAbortRef.current = true;
+    };
+  }, [isOpen, ebookId]);
+
   const getCachedOrFetchAudioUrl = useCallback(
-    async (speechText: string, genderOverride?: TtsVoiceGender): Promise<string | null> => {
+    async (
+      speechText: string,
+      genderOverride?: TtsVoiceGender,
+      opts?: { skipCooldown?: boolean }
+    ): Promise<string | null> => {
       if (!ebookId) return null;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
-      if (Date.now() < cloudUnavailableUntilRef.current) return null;
 
       const normalized = speechText.trim();
       if (!normalized) return null;
@@ -308,11 +353,12 @@ export function AudioTtsBar({
       const gender = genderOverride ?? voiceGenderRef.current;
       const cacheKey = `${gender}::${normalized}`;
 
+      // 1. In-memory LRU cache (instant)
       const existingUrl = audioCacheRef.current.get(cacheKey);
       if (existingUrl) {
-        // LRU touch
         audioCacheRef.current.delete(cacheKey);
         audioCacheRef.current.set(cacheKey, existingUrl);
+        lastCloudErrorRef.current = null;
         return existingUrl;
       }
 
@@ -321,6 +367,24 @@ export function AudioTtsBar({
 
       const task = (async (): Promise<string | null> => {
         try {
+          // 2. Persistent IndexedDB offline audio cache (works offline in ANY browser)
+          const offlineBlob = await getCachedAudioBlob(ebookId, gender, normalized);
+          if (offlineBlob && offlineBlob.size >= 64) {
+            const offlineUrl = URL.createObjectURL(offlineBlob);
+            storeInMemoryAudioCache(cacheKey, offlineUrl);
+            lastCloudErrorRef.current = null;
+            return offlineUrl;
+          }
+
+          // 3. Network fetch when online
+          if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            lastCloudErrorRef.current = "offline";
+            return null;
+          }
+          if (!opts?.skipCooldown && Date.now() < cloudUnavailableUntilRef.current) {
+            return null;
+          }
+
           if (!fingerprintRef.current) {
             fingerprintRef.current = await getDeviceFingerprint();
           }
@@ -329,30 +393,36 @@ export function AudioTtsBar({
             { text: normalized, is_sample: Boolean(isSample), voice_gender: gender },
             { deviceFingerprint: fingerprintRef.current }
           );
-          if (!blob || blob.size < 64) return null;
-          const url = URL.createObjectURL(blob);
-
-          const cache = audioCacheRef.current;
-          cache.set(cacheKey, url);
-          while (cache.size > MAX_AUDIO_CACHE) {
-            const oldestKey = cache.keys().next().value;
-            if (oldestKey !== undefined) {
-              const oldUrl = cache.get(oldestKey);
-              cache.delete(oldestKey);
-              if (oldUrl) {
-                try {
-                  URL.revokeObjectURL(oldUrl);
-                } catch {}
-              }
-            } else {
-              break;
-            }
+          if (!blob || blob.size < 64) {
+            lastCloudErrorRef.current = "unavailable";
+            return null;
           }
+
+          lastCloudErrorRef.current = null;
+          const url = URL.createObjectURL(blob);
+          storeInMemoryAudioCache(cacheKey, url);
+
+          // Persist HD audio clip to IndexedDB for offline playback across all browsers
+          void putCachedAudioBlob(ebookId, gender, normalized, blob).then((saved) => {
+            if (saved) {
+              setOfflineAudioCount((prev) => prev + 1);
+            }
+          });
           return url;
         } catch (err: any) {
           const status = err?.status;
-          // Temporarily pause cloud attempts on service unavailability/auth failure
-          if (status === 503 || status === 429 || status === 401 || status === 403 || !status) {
+          if (status === 401) {
+            // Never black out cloud attempts for 401; let user re-login and retry right away
+            lastCloudErrorRef.current = "auth";
+          } else if (status === 403) {
+            lastCloudErrorRef.current = "forbidden";
+          } else if (status === 429) {
+            lastCloudErrorRef.current = "rate_limit";
+            cloudUnavailableUntilRef.current = Date.now() + 5_000;
+          } else if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            lastCloudErrorRef.current = "offline";
+          } else {
+            lastCloudErrorRef.current = "unavailable";
             cloudUnavailableUntilRef.current = Date.now() + 5_000;
           }
           return null;
@@ -364,7 +434,7 @@ export function AudioTtsBar({
       inFlightFetchRef.current.set(cacheKey, task);
       return task;
     },
-    [ebookId, isSample]
+    [ebookId, isSample, storeInMemoryAudioCache]
   );
 
   const resolveChunkVoiceGender = useCallback(
@@ -439,9 +509,22 @@ export function AudioTtsBar({
       const needsBn = segments.some((s) => s.lang === "bn");
       if (needsBn && !bnVoice) {
         // Never feed Bangla text into an English voice (like Microsoft George)
-        setStatusMsg(
-          "এই ব্রাউজারে লোকাল বাংলা ভয়েস নেই। পিওর বাংলা অডিও শুনতে ইন্টারনেট সংযোগ চালু রাখুন বা Microsoft Edge ব্যবহার করুন।"
-        );
+        const errKind = lastCloudErrorRef.current;
+        if (errKind === "auth") {
+          setStatusMsg("অডিও শুনতে অনুগ্রহ করে পুনরায় লগইন করুন (লগইন সেশন শেষ হয়েছে)।");
+        } else if (errKind === "forbidden") {
+          setStatusMsg("এই বইয়ের অডিও রিডার ব্যবহারের অনুমতি নেই।");
+        } else if (errKind === "offline" || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+          setStatusMsg(
+            "ইন্টারনেট বন্ধ এবং এই বাক্যের অডিও এখনো অফলাইনে সেভ করা হয়নি। অনলাইনে একবার শুনুন বা 'অডিও সেভ' বাটনে ক্লিক করুন।"
+          );
+        } else if (errKind === "rate_limit") {
+          setStatusMsg("অডিও অনুরোধের সীমা সাময়িকভাবে পূর্ণ হয়েছে। একটু পরে আবার চেষ্টা করুন।");
+        } else {
+          setStatusMsg(
+            "অনলাইন HD অডিও এই মুহূর্তে পাওয়া যাচ্ছে না এবং এই ব্রাউজারে লোকাল বাংলা ভয়েস নেই। একটু পরে আবার চেষ্টা করুন।"
+          );
+        }
         stopSpeech();
         return;
       }
@@ -538,8 +621,8 @@ export function AudioTtsBar({
 
       const effectiveGender = resolveChunkVoiceGender(chunk, index);
 
-      // 1. Try HD Cloud / Neural Bilingual Audio
-      if (ebookId && Date.now() >= cloudUnavailableUntilRef.current) {
+      // 1. Try persistent IndexedDB offline cache first, then HD Cloud / Neural Bilingual Audio
+      if (ebookId) {
         setIsBuffering(true);
         const audioUrl = await getCachedOrFetchAudioUrl(chunk.speechText, effectiveGender);
         if (token !== playbackTokenRef.current || !isPlayingRef.current) return;
@@ -570,6 +653,14 @@ export function AudioTtsBar({
           } catch {
             if (token !== playbackTokenRef.current || !isPlayingRef.current) return;
           }
+        } else if (lastCloudErrorRef.current === "auth") {
+          setStatusMsg("অডিও শুনতে অনুগ্রহ করে পুনরায় লগইন করুন (লগইন সেশন শেষ হয়েছে)।");
+          stopSpeech();
+          return;
+        } else if (lastCloudErrorRef.current === "forbidden") {
+          setStatusMsg("এই বইয়ের অডিও রিডার ব্যবহারের অনুমতি নেই।");
+          stopSpeech();
+          return;
         }
       }
 
@@ -794,7 +885,65 @@ export function AudioTtsBar({
     }
   };
 
+  const handleSaveCurrentPageAudio = useCallback(async () => {
+    if (!ebookId || isSavingPageAudio) return;
+    let list = chunksRef.current;
+    if (!list || list.length === 0) {
+      const content = await extractCurrentScreenChunks(false);
+      if (content.stale || content.chunks.length === 0) {
+        setStatusMsg("এই পৃষ্ঠায় সেভ করার মতো কোনো টেক্সট পাওয়া যায়নি।");
+        return;
+      }
+      chunksRef.current = content.chunks;
+      setChunks(content.chunks);
+      list = content.chunks;
+    }
+
+    setIsSavingPageAudio(true);
+    saveAudioAbortRef.current = false;
+    cloudUnavailableUntilRef.current = 0;
+    lastCloudErrorRef.current = null;
+    let savedCount = 0;
+
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (saveAudioAbortRef.current) break;
+        setSavingAudioProgress(`${toBengaliNumerals(i + 1)}/${toBengaliNumerals(list.length)}`);
+        const c = list[i];
+        const gender = resolveChunkVoiceGender(c, i);
+        const url = await getCachedOrFetchAudioUrl(c.speechText, gender, { skipCooldown: true });
+        if (url) {
+          savedCount += 1;
+        } else if (lastCloudErrorRef.current === "auth") {
+          setStatusMsg("অডিও সেভ করতে অনুগ্রহ করে পুনরায় লগইন করুন (লগইন সেশন শেষ হয়েছে)।");
+          return;
+        } else if (lastCloudErrorRef.current === "forbidden") {
+          setStatusMsg("এই বইয়ের অডিও সেভ করার অনুমতি নেই।");
+          return;
+        } else if (lastCloudErrorRef.current === "offline") {
+          setStatusMsg("অডিও অফলাইনে সেভ করতে একবার ইন্টারনেট সংযোগ চালু রাখুন।");
+          return;
+        }
+      }
+      const stats = await getOfflineAudioStatsForBook(ebookId);
+      setOfflineAudioCount(stats.count);
+      if (savedCount === list.length) {
+        setStatusMsg(`এই পৃষ্ঠার সব ${toBengaliNumerals(savedCount)}টি বাক্যের অডিও অফলাইনে সেভ হয়েছে ✓`);
+      } else {
+        setStatusMsg(`${toBengaliNumerals(savedCount)}/${toBengaliNumerals(list.length)}টি বাক্যের অডিও অফলাইনে সেভ হয়েছে।`);
+      }
+    } finally {
+      setIsSavingPageAudio(false);
+      setSavingAudioProgress("");
+    }
+  }, [ebookId, isSavingPageAudio, extractCurrentScreenChunks, resolveChunkVoiceGender, getCachedOrFetchAudioUrl]);
+
   const handlePlayPause = async () => {
+    if (!isPlaying) {
+      // Allow immediate retry after logging back in or reconnecting
+      cloudUnavailableUntilRef.current = 0;
+      lastCloudErrorRef.current = null;
+    }
     if (isPlaying) {
       userSteppedManuallyRef.current = true;
       // Pause cleanly at current millisecond when using HTMLAudioElement
@@ -986,6 +1135,29 @@ export function AudioTtsBar({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {ebookId && (
+            <button
+              onClick={() => void handleSaveCurrentPageAudio()}
+              disabled={isSavingPageAudio}
+              className="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-emerald-500/20 disabled:opacity-60 border border-slate-700/80 text-[10px] font-medium text-emerald-300 flex items-center gap-1 transition"
+              title="এই পৃষ্ঠার সব বাক্যের HD অডিও অফলাইনে সেভ করুন (যেকোনো ব্রাউজারে ইন্টারনেট ছাড়া চলবে)"
+            >
+              {isSavingPageAudio ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Download className="w-3 h-3" />
+              )}
+              <span className="hidden sm:inline">
+                {isSavingPageAudio ? `সেভ ${savingAudioProgress}` : "অডিও সেভ"}
+              </span>
+              {!isSavingPageAudio && offlineAudioCount > 0 && (
+                <span className="text-[9px] text-emerald-200/80 font-mono">
+                  ({toBengaliNumerals(offlineAudioCount)})
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             onClick={handleSyncToScreen}
             className="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-emerald-500/20 border border-slate-700/80 text-[10px] font-medium text-slate-300 hover:text-emerald-300 flex items-center gap-1 transition"

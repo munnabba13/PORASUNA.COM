@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 import threading
 import urllib.parse
@@ -17,6 +18,8 @@ import urllib.request
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 # Voices strictly restricted to Bangla & English (Female & Male Neural Voices)
 EDGE_VOICE_BN = "bn-BD-NabanitaNeural"
@@ -220,7 +223,8 @@ def _synthesize_edge_tts_segments(
                     if cleaned:
                         seg_audio = cleaned
                         break
-                except Exception:
+                except Exception as exc:
+                    logger.warning("edge_tts synthesis failed for voice=%s lang=%s: %s", voice, lang, exc)
                     continue
             if seg_audio:
                 buffers.append(seg_audio)
@@ -229,7 +233,8 @@ def _synthesize_edge_tts_segments(
     try:
         audio_bytes = _run_coro_sync(_synth_all())
         return audio_bytes if len(audio_bytes) > 64 else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("edge_tts async runner failed: %s", exc)
         return None
 
 
@@ -264,7 +269,8 @@ def _synthesize_google_tts_segments(segments: List[Tuple[str, str]]) -> Optional
                     buffers.append(cleaned)
         joined = b"".join(buffers)
         return joined if len(joined) > 64 else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("google_tts fallback failed: %s", exc)
         return None
 
 

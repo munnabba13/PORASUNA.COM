@@ -106,6 +106,69 @@ export function buildVaultKey(ebookId: string, fileId?: string | null, isSample 
   return `${ebookId}::${fileId || "default"}::${isSample ? "sample" : "full"}`;
 }
 
+const OFFLINE_OPT_OUT_KEY = "porasuna_offline_opt_out_v1";
+
+function readOptOutSet(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_OPT_OUT_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v) => typeof v === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeOptOutSet(next: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(OFFLINE_OPT_OUT_KEY, JSON.stringify(Array.from(next)));
+  } catch {
+    // Non-fatal in private browsing / restricted storage.
+  }
+}
+
+function optOutToken(ebookId: string, isSample = false): string {
+  return `${ebookId}::${isSample ? "sample" : "full"}`;
+}
+
+export function isOfflineBookOptedOut(ebookId: string, isSample = false): boolean {
+  if (!ebookId) return false;
+  return readOptOutSet().has(optOutToken(ebookId, isSample));
+}
+
+export function markOfflineBookOptedOut(ebookId: string, isSample = false): void {
+  if (!ebookId) return;
+  const set = readOptOutSet();
+  set.add(optOutToken(ebookId, isSample));
+  writeOptOutSet(set);
+}
+
+export function clearOfflineBookOptOut(ebookId: string, isSample = false): void {
+  if (!ebookId) return;
+  const set = readOptOutSet();
+  if (set.delete(optOutToken(ebookId, isSample))) {
+    writeOptOutSet(set);
+  }
+}
+
+/**
+ * Best-effort request for persistent browser storage so mobile browsers
+ * (Chrome, Brave, Safari) do not silently evict saved offline books.
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
+  try {
+    if (navigator.storage.persisted && (await navigator.storage.persisted())) {
+      return true;
+    }
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
 function openVaultDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!isVaultSupported()) {

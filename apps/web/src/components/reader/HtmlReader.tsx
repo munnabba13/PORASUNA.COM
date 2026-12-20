@@ -357,7 +357,7 @@ export function HtmlReader({
       } else {
         // Continuous non-Paged.js document: only zoom body if not a Paged.js book in loading phase
         const isPagedDocument =
-          !!iframeDoc.querySelector('script[src*="pagedjs"]') ||
+          !!iframeDoc.querySelector('script[src*="pagedjs"],script[src*="paged.polyfill"]') ||
           !!(iframeDoc.defaultView as any)?.Paged ||
           !!(iframeDoc.defaultView as any)?.PagedPolyfill;
         if (!isPagedDocument && iframeDoc.body) {
@@ -519,15 +519,24 @@ export function HtmlReader({
       const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
       if (!iframeDoc || !iframeDoc.head || !iframeDoc.documentElement) return;
 
-      // Load Bengali web fonts gently if chosen
+      // Load self-hosted Bengali font first so offline books always keep crisp typography
       if (fontFamily === "hind-siliguri" || fontFamily === "noto-serif-bengali") {
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const localFontLinkId = "porasuna-local-fonts";
+        if (origin && !iframeDoc.getElementById(localFontLinkId)) {
+          const localLink = iframeDoc.createElement("link");
+          localLink.id = localFontLinkId;
+          localLink.rel = "stylesheet";
+          localLink.href = `${origin}/fonts/hind-siliguri.css`;
+          iframeDoc.head.appendChild(localLink);
+        }
         const fontLinkId = "porasuna-google-fonts";
-        if (!iframeDoc.getElementById(fontLinkId)) {
+        if (fontFamily === "noto-serif-bengali" && !iframeDoc.getElementById(fontLinkId)) {
           const link = iframeDoc.createElement("link");
           link.id = fontLinkId;
           link.rel = "stylesheet";
           link.href =
-            "https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;600;700&display=swap";
+            "https://fonts.googleapis.com/css2?family=Noto+Serif+Bengali:wght@400;600;700&display=swap";
           iframeDoc.head.appendChild(link);
         }
       }
@@ -860,6 +869,7 @@ export function HtmlReader({
     isOfflinePlayback,
     setIsOfflinePlayback,
     saveForOffline,
+    ensureAutoSaved,
     removeOfflineCopy,
   } = useOfflineBookVault({
     ebookId,
@@ -868,6 +878,13 @@ export function HtmlReader({
     title,
     fileFormat: "html",
   });
+
+  const ensureAutoSavedRef = useRef(ensureAutoSaved);
+  ensureAutoSavedRef.current = ensureAutoSaved;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const watermarkTextRef = useRef(watermarkText);
+  watermarkTextRef.current = watermarkText;
 
   const handleToggleOfflineSave = useCallback(async () => {
     try {
@@ -939,7 +956,7 @@ export function HtmlReader({
             setTimeout(() => { isRestoringPositionRef.current = false; }, 250);
           } else {
             const isPagedDoc =
-              !!iframeDoc.querySelector('script[src*="pagedjs"]') ||
+              !!iframeDoc.querySelector('script[src*="pagedjs"],script[src*="paged.polyfill"]') ||
               !!(iframeDoc.defaultView as any)?.Paged ||
               !!(iframeDoc.defaultView as any)?.PagedPolyfill;
             const scrollEl = iframeDoc.scrollingElement || iframeDoc.documentElement || iframeDoc.body;
@@ -1242,7 +1259,7 @@ export function HtmlReader({
         }
         hookPaged();
         document.addEventListener('DOMContentLoaded', hookPaged);
-        var hasPaged=!!(window.PagedPolyfill||window.Paged||document.querySelector('script[src*="pagedjs"]'));
+        var hasPaged=!!(window.PagedPolyfill||window.Paged||document.querySelector('script[src*="pagedjs"],script[src*="paged.polyfill"]'));
         if(!hasPaged){
           var onReadyCheck=function(){
             var mjxWait=(window.MathJax&&window.MathJax.startup&&window.MathJax.startup.promise)?window.MathJax.startup.promise.catch(function(){}):Promise.resolve();
@@ -1256,7 +1273,28 @@ export function HtmlReader({
         }
       })();</script>`;
 
+      // Rewrite external Paged.js & MathJax CDNs to self-hosted same-origin /vendor/ scripts
+      // and inject local Hind Siliguri font stylesheet so saved books render accurately offline.
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
       let instrumentedHtml = rawHtml;
+      if (origin) {
+        instrumentedHtml = instrumentedHtml.replace(
+          /(<script\b[^>]*\bsrc=["'])https?:\/\/(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/pagedjs(?:@[^/"']+)?\/dist\/paged\.polyfill(?:\.min)?\.js(?:[?#][^"']*)?(["'])/gi,
+          `$1${origin}/vendor/paged.polyfill.min.js$2`
+        );
+        instrumentedHtml = instrumentedHtml.replace(
+          /(<script\b[^>]*\bsrc=["'])https?:\/\/(?:cdn\.jsdelivr\.net\/npm\/mathjax@3\/es5\/tex-svg(?:-full)?\.js|cdnjs\.cloudflare\.com\/ajax\/libs\/mathjax\/3[^/"']*\/es5\/tex-svg(?:-full)?\.js|unpkg\.com\/mathjax@3\/es5\/tex-svg(?:-full)?\.js)(?:[?#][^"']*)?(["'])/gi,
+          `$1${origin}/vendor/tex-svg.js$2`
+        );
+        const localFontTag = `<link id="porasuna-offline-hind-siliguri" rel="stylesheet" href="${origin}/fonts/hind-siliguri.css" />`;
+        if (!instrumentedHtml.includes("porasuna-offline-hind-siliguri")) {
+          if (/<head[^>]*>/i.test(instrumentedHtml)) {
+            instrumentedHtml = instrumentedHtml.replace(/<head[^>]*>/i, (m) => `${m}${localFontTag}`);
+          } else {
+            instrumentedHtml = `${localFontTag}${instrumentedHtml}`;
+          }
+        }
+      }
       if (/<\/body>/i.test(instrumentedHtml)) {
         instrumentedHtml = instrumentedHtml.replace(/<\/body>/i, `${bridgeScript}</body>`);
       } else if (/<\/html>/i.test(instrumentedHtml)) {
@@ -1309,6 +1347,19 @@ export function HtmlReader({
         const plainBytes = await fetchDecryptedBookBytes(session, fingerprint);
         const rawHtml = new TextDecoder("utf-8").decode(plainBytes);
         await mountDecodedHtml(rawHtml, false);
+
+        // Auto-save encrypted copy in background on first online load (respects explicit user delete)
+        if (!isCancelled && !isSample && !isAdminPreview) {
+          void ensureAutoSavedRef.current({
+            getPlaintextBytes: async () => plainBytes,
+            fileIdOverride: session.fileId || fileId,
+            titleOverride: titleRef.current,
+            readerIdentity: session.readerIdentity || "",
+            forensicMeta: session.forensicMeta || null,
+            watermarkText: watermarkTextRef.current,
+            fingerprint,
+          });
+        }
       } catch (err: any) {
         if (!isCancelled && !isAdminPreview) {
           try {
@@ -1622,7 +1673,7 @@ export function HtmlReader({
           }
 
           const isPagedDoc =
-            !!iframeDoc.querySelector('script[src*="pagedjs"]') ||
+            !!iframeDoc.querySelector('script[src*="pagedjs"],script[src*="paged.polyfill"]') ||
             !!(iframeDoc.defaultView as any)?.Paged ||
             !!(iframeDoc.defaultView as any)?.PagedPolyfill;
           if (!isPagedDoc || allowContinuousFallback) {

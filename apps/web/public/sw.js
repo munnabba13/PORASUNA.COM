@@ -1,10 +1,14 @@
-// PORASUNA Progressive Web App Service Worker (v2)
+// PORASUNA Progressive Web App Service Worker (v3)
 // Security-hardened: strict public static allowlist, zero caching of API,
 // authenticated pages, payment routes, media, reader streams, or APK files.
+// Exception: the stateless /reader/<id> HTML app shell (verified zero SSR user data)
+// is cached network-first in READER_SHELL_CACHE so encrypted IndexedDB books can
+// open offline in mobile & desktop browsers. Cleared automatically on logout.
 
-const SHELL_CACHE = 'porasuna-shell-v2';
-const STATIC_CACHE = 'porasuna-static-v2';
-const CURRENT_CACHES = [SHELL_CACHE, STATIC_CACHE];
+const SHELL_CACHE = 'porasuna-shell-v3';
+const STATIC_CACHE = 'porasuna-static-v3';
+const READER_SHELL_CACHE = 'porasuna-reader-shell-v3';
+const CURRENT_CACHES = [SHELL_CACHE, STATIC_CACHE, READER_SHELL_CACHE];
 
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
@@ -12,6 +16,20 @@ const SHELL_ASSETS = [
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
   '/icons/apple-touch-icon.png',
+];
+
+const OPTIONAL_READER_ASSETS = [
+  '/vendor/paged.polyfill.min.js',
+  '/vendor/tex-svg.js',
+  '/fonts/hind-siliguri.css',
+  '/fonts/hind-siliguri-400-bn.woff2',
+  '/fonts/hind-siliguri-400-lat.woff2',
+  '/fonts/hind-siliguri-500-bn.woff2',
+  '/fonts/hind-siliguri-500-lat.woff2',
+  '/fonts/hind-siliguri-600-bn.woff2',
+  '/fonts/hind-siliguri-600-lat.woff2',
+  '/fonts/hind-siliguri-700-bn.woff2',
+  '/fonts/hind-siliguri-700-lat.woff2',
 ];
 
 const PRIVATE_OR_SENSITIVE_PREFIXES = [
@@ -29,8 +47,6 @@ const PRIVATE_OR_SENSITIVE_PREFIXES = [
   '/orders',
   '/pay/',
   '/library',
-  '/read/',
-  '/reader',
   '/devices',
   '/partner',
   '/verify/',
@@ -41,7 +57,10 @@ const IMMUTABLE_STATIC_PREFIXES = [
   '/icons/',
   '/fonts/',
   '/pdfjs/',
+  '/vendor/',
 ];
+
+const READER_ROUTE_RE = /^\/reader\/[^/]+\/?$/;
 
 function isSensitivePath(pathname) {
   return PRIVATE_OR_SENSITIVE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -51,9 +70,37 @@ function isImmutableStaticPath(pathname) {
   return IMMUTABLE_STATIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
+function isReaderShellNavigation(request, url) {
+  if (request.mode !== 'navigate') return false;
+  if (request.headers.get('RSC')) return false;
+  if (url.searchParams.has('_rsc')) return false;
+  return READER_ROUTE_RE.test(url.pathname);
+}
+
+function normalizeReaderShellKey(url) {
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS))
+    Promise.all([
+      caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)),
+      caches.open(STATIC_CACHE).then((cache) =>
+        Promise.allSettled(
+          OPTIONAL_READER_ASSETS.map((assetUrl) =>
+            cache.match(assetUrl).then((existing) => {
+              if (existing) return existing;
+              return fetch(assetUrl).then((res) => {
+                if (res && res.ok && res.type === 'basic') {
+                  return cache.put(assetUrl, res);
+                }
+                return null;
+              });
+            })
+          )
+        )
+      ),
+    ])
   );
 });
 
@@ -81,6 +128,7 @@ self.addEventListener('message', (event) => {
   }
 
   if (data.type === 'CLEAR_USER_CACHE') {
+    // Deletes READER_SHELL_CACHE and any unexpected caches while keeping public shell & static assets.
     event.waitUntil(
       caches.keys().then((keys) =>
         Promise.all(
@@ -129,7 +177,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first strictly for immutable same-origin public static assets.
+  // Cache-first strictly for immutable same-origin public static assets (including /vendor/ & /fonts/).
   if (isImmutableStaticPath(url.pathname)) {
     event.respondWith(
       caches.match(request).then((cached) => {
@@ -146,6 +194,47 @@ self.addEventListener('fetch', (event) => {
         });
       })
     );
+    return;
+  }
+
+  // Stateless /reader/<id> HTML shell: Network-First, caching ONLY clean HTML without Set-Cookie
+  // under a query-stripped key so offline saved books open directly even with no internet.
+  if (isReaderShellNavigation(request, url)) {
+    const shellKey = normalizeReaderShellKey(url);
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const contentType = response.headers.get('Content-Type') || '';
+          const hasSetCookie = response.headers.has('Set-Cookie');
+          if (
+            response &&
+            response.status === 200 &&
+            response.type === 'basic' &&
+            contentType.includes('text/html') &&
+            !hasSetCookie
+          ) {
+            const copy = response.clone();
+            caches.open(READER_SHELL_CACHE).then((cache) => cache.put(shellKey, copy));
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cache = await caches.open(READER_SHELL_CACHE);
+          const cachedShell = await cache.match(shellKey);
+          if (cachedShell) return cachedShell;
+          const offlinePage = await caches.match('/offline.html');
+          if (offlinePage) return offlinePage;
+          return new Response('Offline — please reconnect and try again.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        })
+    );
+    return;
+  }
+
+  // Other /read/ or /reader/ sub-requests (e.g., RSC fetches) go straight to network.
+  if (url.pathname.startsWith('/read/') || url.pathname.startsWith('/reader')) {
     return;
   }
 

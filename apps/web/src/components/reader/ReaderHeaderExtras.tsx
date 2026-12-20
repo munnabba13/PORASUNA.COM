@@ -516,11 +516,13 @@ export function ReaderAcademicToolbar({
           onClick={onToggleOfflineSave}
           disabled={savingOffline}
           title={
-            isOfflinePlayback
-              ? "অফলাইন এনক্রিপ্টেড ভল্ট থেকে পড়া হচ্ছে"
+            savingOffline
+              ? "অফলাইনে অটো-সেভ হচ্ছে..."
+              : isOfflinePlayback
+              ? "অফলাইন এনক্রিপ্টেড ভল্ট থেকে পড়া হচ্ছে (মুছতে ক্লিক করুন)"
               : isSavedOffline
-              ? "অফলাইন ইন-অ্যাপে এনক্রিপ্টেড সেভ করা আছে (মুছতে ক্লিক করুন)"
-              : "ইন্টারনেট ছাড়া পড়তে এনক্রিপ্টেড অফলাইন সেভ করুন"
+              ? "প্রথম লোডেই অফলাইনে অটো-সেভ হয়েছে (মুছতে ক্লিক করুন)"
+              : "ইন্টারনেট ছাড়া পড়তে অফলাইনে সংরক্ষণ করুন"
           }
           className={`hidden sm:flex p-1.5 sm:px-2 sm:py-1.5 rounded-lg border text-xs transition items-center gap-1 ${
             isOfflinePlayback

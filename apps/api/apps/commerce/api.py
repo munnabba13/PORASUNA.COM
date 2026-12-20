@@ -3638,7 +3638,7 @@ def admin_approve_refund_endpoint(request, refund_id: str):
         order_pk = None
 
         with transaction.atomic():
-            refund = Refund.objects.select_for_update().select_related('order', 'payment').filter(id=refund_id).first()
+            refund = Refund.objects.select_for_update(of=("self",)).select_related('order', 'payment').filter(id=refund_id).first()
             if not refund:
                 raise NotFoundException(details={"message": "রিফান্ড রেকর্ড পাওয়া যায়নি।"})
 

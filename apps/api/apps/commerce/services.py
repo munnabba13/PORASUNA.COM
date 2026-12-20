@@ -1252,7 +1252,7 @@ class OrderFulfillmentService:
 
         with transaction.atomic():
             locked_payment = (
-                Payment.objects.select_for_update()
+                Payment.objects.select_for_update(of=("self",))
                 .select_related('order__user', 'receiving_account')
                 .get(id=payment.id)
             )
@@ -1621,7 +1621,7 @@ class OrderFulfillmentService:
         now = timezone.now()
         clean_reason = (reason_text or "অ্যাডমিন দ্বারা বাতিলকৃত।").strip()
         with transaction.atomic():
-            lp = Payment.objects.select_for_update().select_related("order", "receiving_account").get(id=payment.id)
+            lp = Payment.objects.select_for_update(of=("self",)).select_related("order", "receiving_account").get(id=payment.id)
             if lp.status in ("SUCCESS", "REFUNDED"):
                 raise PorasunaException(
                     code="CANNOT_REJECT_SETTLED_PAYMENT",

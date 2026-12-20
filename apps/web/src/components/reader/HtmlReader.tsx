@@ -2064,16 +2064,69 @@ export function HtmlReader({
       iframeDrmCleanupRef.current?.();
       iframeDrmCleanupRef.current = attachToIframeDocument(iframeDoc, iframeWin);
 
-      // 1.5. Touch Gestures inside iframe: Double-Tap Zoom, Pinch-to-Zoom, Swipe Page-Flip & Single-Tap HUD
+      // 1.5. Touch Gestures inside iframe: 60fps GPU Pinch-to-Zoom, Double-Tap Zoom, Swipe Page-Flip & Single-Tap HUD
       let iframeTouchDist: number | null = null;
       let iframeStartScale = scale;
+      let iframePendingScale = scale;
+      let iframePendingRatio = 1;
+      let iframePendingTx = 0;
+      let iframePendingTy = 0;
+      let iframeStartMidX = 0;
+      let iframeStartMidY = 0;
+      let iframeLastMidX = 0;
+      let iframeLastMidY = 0;
+      let iframeStartScrollLeft = 0;
+      let iframeStartScrollTop = 0;
+      let iframePinchActive = false;
+      let iframeWasPinching = false;
+      let iframePinchRaf: number | null = null;
+      let iframePrevParentOverflow = "";
       let iframeLastTap = 0;
       let iframeSwipeStart: { x: number; y: number; time: number } | null = null;
 
+      const clearIframePinchTransform = () => {
+        if (iframePinchRaf !== null) {
+          cancelAnimationFrame(iframePinchRaf);
+          iframePinchRaf = null;
+        }
+        iframe.style.transform = "";
+        iframe.style.transformOrigin = "";
+        iframe.style.willChange = "";
+        if (iframe.parentElement) {
+          iframe.parentElement.style.overflow = iframePrevParentOverflow;
+        }
+      };
+
+      const commitIframePinch = () => {
+        if (!iframePinchActive) return;
+        iframePinchActive = false;
+        iframeTouchDist = null;
+        const ratio = iframeStartScale > 0 ? iframePendingScale / iframeStartScale : 1;
+        const finalScale = Math.max(0.25, Math.min(2.5, parseFloat(iframePendingScale.toFixed(2))));
+
+        clearIframePinchTransform();
+
+        // Single layout commit + synchronous focal-point scroll restore (zero reflow during gesture)
+        applyIframeZoomRef.current(finalScale);
+        try {
+          const scrollEl = (iframeDoc.scrollingElement || iframeDoc.documentElement || iframeDoc.body) as HTMLElement | null;
+          if (scrollEl) {
+            const prevBehavior = scrollEl.style.scrollBehavior;
+            scrollEl.style.scrollBehavior = "auto";
+            scrollEl.scrollLeft = Math.max(0, (iframeStartScrollLeft + iframeStartMidX) * ratio - iframeLastMidX);
+            scrollEl.scrollTop = Math.max(0, (iframeStartScrollTop + iframeStartMidY) * ratio - iframeLastMidY);
+            scrollEl.style.scrollBehavior = prevBehavior;
+          }
+        } catch {}
+        applyManualHtmlScale(finalScale);
+      };
+
       iframeDoc.addEventListener("touchstart", (e: TouchEvent) => {
         if (e.touches.length >= 3) {
+          if (iframePinchActive) commitIframePinch();
           iframeTouchDist = null;
           iframeSwipeStart = null;
+          iframeWasPinching = true;
           return;
         } else if (e.touches.length === 2) {
           if (hudTapTimerRef.current) {
@@ -2081,13 +2134,37 @@ export function HtmlReader({
             hudTapTimerRef.current = null;
           }
           iframeSwipeStart = null;
-          const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
+          if (liveStateRef.current.isReflowMode) return;
+
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+          if (dist < 10) return;
+
+          const scrollEl = iframeDoc.scrollingElement || iframeDoc.documentElement || iframeDoc.body;
           iframeTouchDist = dist;
           iframeStartScale = liveStateRef.current.scale;
+          iframePendingScale = iframeStartScale;
+          iframePendingRatio = 1;
+          iframePendingTx = 0;
+          iframePendingTy = 0;
+          iframeStartMidX = (t0.clientX + t1.clientX) / 2;
+          iframeStartMidY = (t0.clientY + t1.clientY) / 2;
+          iframeLastMidX = iframeStartMidX;
+          iframeLastMidY = iframeStartMidY;
+          iframeStartScrollLeft = scrollEl ? scrollEl.scrollLeft : 0;
+          iframeStartScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+          iframePinchActive = true;
+          iframeWasPinching = true;
+
+          if (iframe.parentElement) {
+            iframePrevParentOverflow = iframe.parentElement.style.overflow;
+            iframe.parentElement.style.overflow = "hidden";
+          }
+          iframe.style.transformOrigin = "0 0";
+          iframe.style.willChange = "transform";
         } else if (e.touches.length === 1) {
+          iframeWasPinching = false;
           if (hudTapTimerRef.current) {
             clearTimeout(hudTapTimerRef.current);
             hudTapTimerRef.current = null;
@@ -2110,18 +2187,46 @@ export function HtmlReader({
       }, { passive: true });
 
       iframeDoc.addEventListener("touchmove", (e: TouchEvent) => {
-        if (e.touches.length === 2 && iframeTouchDist !== null && !liveStateRef.current.isReflowMode) {
-          const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
+        if (e.touches.length === 2 && iframePinchActive && iframeTouchDist !== null && !liveStateRef.current.isReflowMode) {
+          if (e.cancelable) e.preventDefault();
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
           const factor = dist / iframeTouchDist;
-          applyManualHtmlScale(iframeStartScale * factor);
+          const clampedScale = Math.max(0.25, Math.min(2.5, iframeStartScale * factor));
+          const visualRatio = iframeStartScale > 0 ? clampedScale / iframeStartScale : 1;
+
+          iframePendingScale = clampedScale;
+          iframePendingRatio = visualRatio;
+          iframeLastMidX = (t0.clientX + t1.clientX) / 2;
+          iframeLastMidY = (t0.clientY + t1.clientY) / 2;
+
+          iframePendingTx = (iframeLastMidX - iframeStartMidX) - iframeStartMidX * (visualRatio - 1);
+          iframePendingTy = (iframeLastMidY - iframeStartMidY) - iframeStartMidY * (visualRatio - 1);
+
+          if (iframePinchRaf === null) {
+            iframePinchRaf = requestAnimationFrame(() => {
+              iframePinchRaf = null;
+              if (!iframePinchActive) return;
+              iframe.style.transform = `translate3d(${iframePendingTx}px, ${iframePendingTy}px, 0) scale(${iframePendingRatio})`;
+            });
+          }
         }
-      }, { passive: true });
+      }, { passive: false });
 
       iframeDoc.addEventListener("touchend", (e: TouchEvent) => {
-        iframeTouchDist = null;
+        if (iframePinchActive && e.touches.length < 2) {
+          commitIframePinch();
+          lastTouchEndTimeRef.current = Date.now();
+          return;
+        }
+        if (iframeWasPinching) {
+          if (e.touches.length === 0) iframeWasPinching = false;
+          iframeSwipeStart = null;
+          lastTouchEndTimeRef.current = Date.now();
+          return;
+        }
+
         const start = iframeSwipeStart;
         iframeSwipeStart = null;
         if (!start || e.changedTouches.length !== 1) return;
@@ -2154,6 +2259,16 @@ export function HtmlReader({
             setIsHudVisible((prev) => !prev);
           }, 280);
         }
+      }, { passive: true });
+
+      iframeDoc.addEventListener("touchcancel", () => {
+        if (iframePinchActive) {
+          iframePinchActive = false;
+          iframeTouchDist = null;
+          clearIframePinchTransform();
+        }
+        iframeWasPinching = false;
+        iframeSwipeStart = null;
       }, { passive: true });
 
       // 2. Intercept internal anchor clicks & handle Desktop Click HUD toggle

@@ -272,6 +272,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   // DOM References (declared early so DRM shield can lock scroll viewport synchronously)
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const pagesWrapperRef = useRef<HTMLDivElement>(null);
   const allowedKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
   // Security Privacy Shield (Unified Zero-Delay Anti-Screenshot & Focus Protection)
@@ -682,100 +683,263 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     return () => window.removeEventListener("resize", handleResize);
   }, [isFitWidth, calculateFitWidthScale]);
 
-  // Touch Pinch-to-Zoom, Double-Tap, Horizontal Swipe Flip & Center-Tap HUD Toggle
-  const touchStartDistRef = useRef<number | null>(null);
-  const touchStartScaleRef = useRef<number>(scale);
+  // 60fps GPU-Composited Touch Pinch-to-Zoom (zero React/PDF.js re-render during gesture),
+  // Double-Tap Zoom, Horizontal Swipe Flip & Center-Tap HUD Toggle via native non-passive listeners.
   const lastTapRef = useRef<number>(0);
+  const liveTouchRef = useRef({
+    scale,
+    isFitWidth,
+    layoutMode,
+    stepPage,
+    calculateFitWidthScale,
+    applyManualPdfScale,
+    updatePreference,
+  });
+  liveTouchRef.current = {
+    scale,
+    isFitWidth,
+    layoutMode,
+    stepPage,
+    calculateFitWidthScale,
+    applyManualPdfScale,
+    updatePreference,
+  };
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length >= 3) {
-      // Captured & blacked out synchronously by useReaderDrmShield
-      touchStartDistRef.current = null;
-      touchSwipeStartRef.current = null;
-      return;
-    } else if (e.touches.length === 2) {
-      if (hudTapTimerRef.current) {
-        clearTimeout(hudTapTimerRef.current);
-        hudTapTimerRef.current = null;
-      }
-      touchSwipeStartRef.current = null;
-      const dist = Math.hypot(
-        e.touches[0].clientX - e.touches[1].clientX,
-        e.touches[0].clientY - e.touches[1].clientY
-      );
-      touchStartDistRef.current = dist;
-      touchStartScaleRef.current = scale;
-    } else if (e.touches.length === 1) {
-      if (hudTapTimerRef.current) {
-        clearTimeout(hudTapTimerRef.current);
-        hudTapTimerRef.current = null;
-      }
-      const t = e.touches[0];
-      const now = Date.now();
-      touchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: now };
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
 
-      if (now - lastTapRef.current < 320) {
-        // Double tap: toggle zoom between fit-width and 1.45x
+    let pinchActive = false;
+    let wasPinching = false;
+    let startDist: number | null = null;
+    let startScale = 1;
+    let pendingScale = 1;
+    let pendingRatio = 1;
+    let pendingTx = 0;
+    let pendingTy = 0;
+    let startMidX = 0;
+    let startMidY = 0;
+    let lastMidX = 0;
+    let lastMidY = 0;
+    let startScrollLeft = 0;
+    let startScrollTop = 0;
+    let pinchRaf: number | null = null;
+    let prevOverflow = "";
+
+    const clearPinchTransform = () => {
+      if (pinchRaf !== null) {
+        cancelAnimationFrame(pinchRaf);
+        pinchRaf = null;
+      }
+      const wrapper = pagesWrapperRef.current;
+      if (wrapper) {
+        wrapper.style.transform = "";
+        wrapper.style.transformOrigin = "";
+        wrapper.style.willChange = "";
+      }
+      scroller.style.overflow = prevOverflow;
+    };
+
+    const commitPinch = () => {
+      if (!pinchActive) return;
+      pinchActive = false;
+      startDist = null;
+      const ratio = startScale > 0 ? pendingScale / startScale : 1;
+      const finalScale = Math.max(0.35, Math.min(3.0, parseFloat(pendingScale.toFixed(2))));
+      const targetScrollLeft = Math.max(0, (startScrollLeft + startMidX) * ratio - lastMidX);
+      const targetScrollTop = Math.max(0, (startScrollTop + startMidY) * ratio - lastMidY);
+
+      clearPinchTransform();
+
+      // Single React + PDF.js crisp vector re-render commit on finger release
+      liveTouchRef.current.applyManualPdfScale(finalScale);
+
+      // Anchor scroll immediately to the exact focal point without smooth-scroll lag
+      requestAnimationFrame(() => {
+        const prevBehavior = scroller.style.scrollBehavior;
+        scroller.style.scrollBehavior = "auto";
+        scroller.scrollLeft = targetScrollLeft;
+        scroller.scrollTop = targetScrollTop;
+        scroller.style.scrollBehavior = prevBehavior;
+      });
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 3) {
+        // Captured & blacked out synchronously by useReaderDrmShield
+        if (pinchActive) commitPinch();
+        startDist = null;
         touchSwipeStartRef.current = null;
-        if (isFitWidth) {
-          applyManualPdfScale((s) => s * 1.45);
-        } else {
-          setScale(calculateFitWidthScale());
-          setIsFitWidth(true);
-          updatePreference({ pdfFitWidth: true });
-        }
-        lastTapRef.current = 0;
-      } else {
-        lastTapRef.current = now;
+        wasPinching = true;
+        return;
       }
-    }
-  };
+      if (e.touches.length === 2) {
+        if (hudTapTimerRef.current) {
+          clearTimeout(hudTapTimerRef.current);
+          hudTapTimerRef.current = null;
+        }
+        touchSwipeStartRef.current = null;
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2 && touchStartDistRef.current !== null) {
-      const dist = Math.hypot(
-        e.touches[0].clientX - e.touches[1].clientX,
-        e.touches[0].clientY - e.touches[1].clientY
-      );
-      const factor = dist / touchStartDistRef.current;
-      applyManualPdfScale(touchStartScaleRef.current * factor);
-    }
-  };
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+        if (dist < 10) return;
 
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    touchStartDistRef.current = null;
-    const start = touchSwipeStartRef.current;
-    touchSwipeStartRef.current = null;
+        const rect = scroller.getBoundingClientRect();
+        startDist = dist;
+        startScale = liveTouchRef.current.scale;
+        pendingScale = startScale;
+        pendingRatio = 1;
+        startMidX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        startMidY = (t0.clientY + t1.clientY) / 2 - rect.top;
+        lastMidX = startMidX;
+        lastMidY = startMidY;
+        startScrollLeft = scroller.scrollLeft;
+        startScrollTop = scroller.scrollTop;
+        pendingTx = 0;
+        pendingTy = 0;
+        pinchActive = true;
+        wasPinching = true;
 
-    if (!start || e.changedTouches.length !== 1) return;
-    lastTouchEndTimeRef.current = Date.now();
+        prevOverflow = scroller.style.overflow;
+        scroller.style.overflow = "hidden";
+        const wrapper = pagesWrapperRef.current;
+        if (wrapper) {
+          wrapper.style.transformOrigin = "0 0";
+          wrapper.style.willChange = "transform";
+        }
+        return;
+      }
+      if (e.touches.length === 1) {
+        wasPinching = false;
+        if (hudTapTimerRef.current) {
+          clearTimeout(hudTapTimerRef.current);
+          hudTapTimerRef.current = null;
+        }
+        const t = e.touches[0];
+        const now = Date.now();
+        touchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: now };
 
-    const endTouch = e.changedTouches[0];
-    const dx = endTouch.clientX - start.x;
-    const dy = endTouch.clientY - start.y;
-    const dt = Date.now() - start.time;
+        if (now - lastTapRef.current < 320) {
+          // Double tap: toggle zoom between fit-width and 1.45x
+          touchSwipeStartRef.current = null;
+          const st = liveTouchRef.current;
+          if (st.isFitWidth) {
+            st.applyManualPdfScale((s) => s * 1.45);
+          } else {
+            const fit = st.calculateFitWidthScale();
+            setScale(fit);
+            setIsFitWidth(true);
+            st.updatePreference({ pdfFitWidth: true });
+          }
+          lastTapRef.current = 0;
+        } else {
+          lastTapRef.current = now;
+        }
+      }
+    };
 
-    // Horizontal Swipe to flip page in Flip / Spread modes
-    if (
-      (layoutMode === "flip" || layoutMode === "spread") &&
-      dt < 650 &&
-      Math.abs(dx) > 48 &&
-      Math.abs(dx) > Math.abs(dy) * 1.25
-    ) {
-      if (dx < 0) stepPage(1);
-      else stepPage(-1);
-      return;
-    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchActive && startDist !== null) {
+        if (e.cancelable) e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const rect = scroller.getBoundingClientRect();
+        const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+        const factor = dist / startDist;
+        const clampedScale = Math.max(0.35, Math.min(3.0, startScale * factor));
+        const visualRatio = startScale > 0 ? clampedScale / startScale : 1;
 
-    // Clean single tap toggles Immersive HUD (skip if interactive control tapped)
-    if (Math.hypot(dx, dy) < 10 && dt < 280) {
-      const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('a, button, input, select, textarea, [role="button"]')) return;
-      hudTapTimerRef.current = setTimeout(() => {
-        setIsHudVisible((prev) => !prev);
-      }, 280);
-    }
-  };
+        pendingScale = clampedScale;
+        pendingRatio = visualRatio;
+        lastMidX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        lastMidY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        pendingTx = (lastMidX - startMidX) - (startScrollLeft + startMidX) * (visualRatio - 1);
+        pendingTy = (lastMidY - startMidY) - (startScrollTop + startMidY) * (visualRatio - 1);
+
+        if (pinchRaf === null) {
+          pinchRaf = requestAnimationFrame(() => {
+            pinchRaf = null;
+            if (!pinchActive) return;
+            const wrapper = pagesWrapperRef.current;
+            if (wrapper) {
+              wrapper.style.transform = `translate3d(${pendingTx}px, ${pendingTy}px, 0) scale(${pendingRatio})`;
+            }
+          });
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinchActive && e.touches.length < 2) {
+        commitPinch();
+        lastTouchEndTimeRef.current = Date.now();
+        return;
+      }
+      if (wasPinching) {
+        if (e.touches.length === 0) wasPinching = false;
+        touchSwipeStartRef.current = null;
+        lastTouchEndTimeRef.current = Date.now();
+        return;
+      }
+
+      const start = touchSwipeStartRef.current;
+      touchSwipeStartRef.current = null;
+      if (!start || e.changedTouches.length !== 1) return;
+      lastTouchEndTimeRef.current = Date.now();
+
+      const endTouch = e.changedTouches[0];
+      const dx = endTouch.clientX - start.x;
+      const dy = endTouch.clientY - start.y;
+      const dt = Date.now() - start.time;
+      const st = liveTouchRef.current;
+
+      // Horizontal Swipe to flip page in Flip / Spread modes
+      if (
+        (st.layoutMode === "flip" || st.layoutMode === "spread") &&
+        dt < 650 &&
+        Math.abs(dx) > 48 &&
+        Math.abs(dx) > Math.abs(dy) * 1.25
+      ) {
+        if (dx < 0) st.stepPage(1);
+        else st.stepPage(-1);
+        return;
+      }
+
+      // Clean single tap toggles Immersive HUD (skip if interactive control tapped)
+      if (Math.hypot(dx, dy) < 10 && dt < 280) {
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest('a, button, input, select, textarea, [role="button"]')) return;
+        hudTapTimerRef.current = setTimeout(() => {
+          setIsHudVisible((prev) => !prev);
+        }, 280);
+      }
+    };
+
+    const onTouchCancel = () => {
+      if (pinchActive) {
+        pinchActive = false;
+        startDist = null;
+        clearPinchTransform();
+      }
+      wasPinching = false;
+      touchSwipeStartRef.current = null;
+    };
+
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchmove", onTouchMove, { passive: false });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", onTouchCancel, { passive: true });
+
+    return () => {
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchmove", onTouchMove);
+      scroller.removeEventListener("touchend", onTouchEnd);
+      scroller.removeEventListener("touchcancel", onTouchCancel);
+      clearPinchTransform();
+    };
+  }, []);
 
   const handleViewportClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (Date.now() - lastTouchEndTimeRef.current < 500) return;
@@ -1358,9 +1522,6 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         tabIndex={0}
         data-drm-protected={isDrmActive ? "true" : "false"}
         onClick={handleViewportClick}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
         className={`reader-secure-content relative flex-1 w-full h-full overflow-y-auto overflow-x-auto overscroll-contain touch-pan-x touch-pan-y ${canvasContainerBg} scroll-smooth focus:outline-none`}
         style={{ WebkitOverflowScrolling: "touch" }}
       >
@@ -1423,6 +1584,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
           </div>
         ) : pdfDoc ? (
           <div
+            ref={pagesWrapperRef}
             className={`w-full min-w-full px-1 sm:px-4 pt-16 pb-32 sm:pb-24 ${
               layoutMode === "vertical"
                 ? "flex flex-col items-center gap-3 sm:gap-8"

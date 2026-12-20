@@ -54,6 +54,21 @@ from apps.core_platform.tokens import (
 logger = logging.getLogger(__name__)
 
 
+def normalize_device_type(raw_type: Optional[str], fallback: str = "WEB") -> str:
+    """Normalizes device type to valid UserDevice.DEVICE_TYPES ('WEB', 'ANDROID', 'IOS')."""
+    allowed = {choice[0] for choice in UserDevice.DEVICE_TYPES}
+    cand = (raw_type or "").strip().upper()
+    if cand in allowed:
+        return cand
+    fb = (fallback or "WEB").strip().upper()
+    return fb if fb in allowed else "WEB"
+
+
+def parse_allowed_google_client_ids(raw_ids: Optional[str]) -> List[str]:
+    """Splits single or comma-separated GOOGLE_OAUTH_CLIENT_ID strings into clean client IDs."""
+    return [item.strip() for item in str(raw_ids or "").split(",") if item.strip()]
+
+
 def normalize_phone(phone: str) -> str:
     cleaned = re.sub(r'[\s\-\(\)]', '', str(phone or "").strip())
     if re.match(r'^\+8801[3-9]\d{8}$', cleaned):
@@ -1044,7 +1059,8 @@ class DeviceService:
         new_fingerprint: Optional[str] = None,
         new_name: Optional[str] = None,
         user_agent: Optional[str] = None,
-        ip: Optional[str] = None
+        ip: Optional[str] = None,
+        device_type: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Validates pending token, deactivates chosen device, invalidates its refresh tokens/sessions,
@@ -1072,7 +1088,8 @@ class DeviceService:
             raise PorasunaException(code="USER_NOT_FOUND", message="ইউজার পাওয়া যায়নি বা নিষ্ক্রিয়।", status=404)
 
         dev_name = new_name or payload.get("name", "New Device")
-        dev_type = payload.get("device_type", "WEB")
+        pending_dev_type = normalize_device_type(payload.get("device_type"), fallback="WEB")
+        dev_type = normalize_device_type(device_type, fallback=pending_dev_type)
         dev_ua = user_agent or payload.get("user_agent", "Browser")
         dev_ip = _normalize_client_ip(ip or payload.get("ip")) or "127.0.0.1"
         fp_to_use = DeviceService._resolve_effective_fingerprint(
@@ -1196,6 +1213,13 @@ class DeviceService:
                 cache.delete(f"pending_login:{user.id}:{fp_to_use}")
 
                 from apps.core_platform.models import AuditLog
+                from apps.core_platform.notifications import deactivate_push_tokens_for_user
+                from apps.core_platform.outbox import publish_outbox_event
+
+                deactivate_push_tokens_for_user(
+                    user,
+                    device_fingerprint=old_device.device_fingerprint,
+                )
                 AuditLog.objects.create(
                     actor_user=user,
                     action="DEVICE_SWAP",
@@ -1205,6 +1229,17 @@ class DeviceService:
                     user_agent=dev_ua,
                     payload={
                         "replaced_device_id": str(old_device.id),
+                        "slot_number": vacated_slot,
+                    },
+                )
+                publish_outbox_event(
+                    event_type="USER_DEVICE_SWAPPED",
+                    payload={
+                        "user_id": str(user.id),
+                        "user_phone": user.phone or "",
+                        "old_device_id": str(old_device.id),
+                        "new_device_id": str(new_device.id),
+                        "new_device_name": dev_name,
                         "slot_number": vacated_slot,
                     },
                 )
@@ -1245,8 +1280,11 @@ class DeviceService:
             raise PorasunaException(code="DEVICE_NOT_FOUND", message="ডিভাইসটি পাওয়া যায়নি বা ইতোমধ্যেই নিষ্ক্রিয়।", status=404)
 
         with transaction.atomic():
+            from apps.core_platform.notifications import deactivate_push_tokens_for_user
+
             dev.is_active = False
             dev.save(update_fields=['is_active'])
+            deactivate_push_tokens_for_user(user, device_fingerprint=dev.device_fingerprint)
 
             UserSession.objects.filter(user=user, device=dev).update(is_revoked=True)
             cache.set(f"revoked_dev:{dev.id}", True, timeout=86400)
@@ -1997,11 +2035,14 @@ class AuthService:
         or revokes all sessions & increments global User.token_version when logout_all=True (or no target specified).
         """
         with transaction.atomic():
+            from apps.core_platform.notifications import deactivate_push_tokens_for_user
+
             if logout_all or (user and not refresh_token_str and not device_id and not session_id):
                 qs = UserSession.objects.filter(user=user, is_revoked=False)
                 for sid in qs.values_list("id", flat=True):
                     cache.set(f"revoked_sess:{sid}", True, timeout=86400)
                 qs.update(is_revoked=True)
+                deactivate_push_tokens_for_user(user, all_devices=True)
                 bump_user_token_version(user.id)
             elif refresh_token_str:
                 refresh_hash = hashlib.sha256(refresh_token_str.encode('utf-8')).hexdigest()
@@ -2024,6 +2065,12 @@ class AuthService:
                             sids = list(qs.values_list("id", flat=True))
                         except (ValueError, TypeError):
                             pass
+                for sess_row in qs.select_related("user", "device"):
+                    if sess_row.user and sess_row.device and sess_row.device.device_fingerprint:
+                        deactivate_push_tokens_for_user(
+                            sess_row.user,
+                            device_fingerprint=sess_row.device.device_fingerprint,
+                        )
                 for sid in sids:
                     cache.set(f"revoked_sess:{sid}", True, timeout=86400)
                 qs.update(is_revoked=True)
@@ -2032,12 +2079,21 @@ class AuthService:
                 for sid in qs.values_list("id", flat=True):
                     cache.set(f"revoked_sess:{sid}", True, timeout=86400)
                 qs.update(is_revoked=True)
+                dev = UserDevice.objects.filter(id=device_id, user=user).first()
+                if dev and dev.device_fingerprint:
+                    deactivate_push_tokens_for_user(user, device_fingerprint=dev.device_fingerprint)
             elif session_id:
                 try:
                     sid_uuid = uuid.UUID(str(session_id))
                     qs = UserSession.objects.filter(id=sid_uuid)
                     if user:
                         qs = qs.filter(user=user)
+                    for sess_row in qs.select_related("user", "device"):
+                        if sess_row.user and sess_row.device and sess_row.device.device_fingerprint:
+                            deactivate_push_tokens_for_user(
+                                sess_row.user,
+                                device_fingerprint=sess_row.device.device_fingerprint,
+                            )
                     for sid in qs.values_list("id", flat=True):
                         cache.set(f"revoked_sess:{sid}", True, timeout=86400)
                     qs.update(is_revoked=True)
@@ -2243,6 +2299,190 @@ class AuthService:
         return {"totp_enabled": False, "message": "টু-ফ্যাক্টর অথেনটিকেশন (2FA) বন্ধ করা হয়েছে।"}
 
     @staticmethod
+    def update_profile(
+        user: User,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        curriculum_type: Optional[str] = None,
+        grade_level: Optional[str] = None,
+        ip_address: str = "127.0.0.1",
+        user_agent: str = "Browser",
+    ) -> User:
+        """Validates and updates editable student profile fields with immutable AuditLog."""
+        update_fields: List[str] = []
+        changed_payload: Dict[str, Any] = {}
+
+        if first_name is not None:
+            clean_first = re.sub(r"\s+", " ", str(first_name)).strip()
+            if not clean_first:
+                raise PorasunaException(
+                    code="VALIDATION_ERROR",
+                    message="নামের প্রথম অংশ খালি রাখা যাবে না।",
+                    details={"field": "first_name"},
+                    status=422,
+                )
+            if len(clean_first) > 100:
+                raise PorasunaException(
+                    code="VALIDATION_ERROR",
+                    message="নামের প্রথম অংশ সর্বোচ্চ ১০০ অক্ষরের হতে পারবে।",
+                    details={"field": "first_name"},
+                    status=422,
+                )
+            if clean_first != user.first_name:
+                user.first_name = clean_first
+                update_fields.append("first_name")
+                changed_payload["first_name"] = clean_first
+
+        if last_name is not None:
+            clean_last = re.sub(r"\s+", " ", str(last_name)).strip()
+            if len(clean_last) > 100:
+                raise PorasunaException(
+                    code="VALIDATION_ERROR",
+                    message="নামের শেষ অংশ সর্বোচ্চ ১০০ অক্ষরের হতে পারবে।",
+                    details={"field": "last_name"},
+                    status=422,
+                )
+            if clean_last != (user.last_name or ""):
+                user.last_name = clean_last
+                update_fields.append("last_name")
+                changed_payload["last_name"] = clean_last
+
+        def _validate_academic_tag(field_name: str, raw_val: str) -> str:
+            cleaned = re.sub(r"\s+", " ", str(raw_val)).strip()
+            if len(cleaned) > 30:
+                raise PorasunaException(
+                    code="VALIDATION_ERROR",
+                    message=f"{field_name} সর্বোচ্চ ৩০ অক্ষরের হতে পারবে।",
+                    details={"field": field_name},
+                    status=422,
+                )
+            if cleaned and not re.match(r"^[A-Za-z0-9_\-\s]+$", cleaned):
+                raise PorasunaException(
+                    code="VALIDATION_ERROR",
+                    message="একাডেমিক তথ্যে অনুমোদিত নয় এমন চিহ্ন রয়েছে।",
+                    details={"field": field_name},
+                    status=422,
+                )
+            return cleaned.upper() if cleaned else ""
+
+        if curriculum_type is not None:
+            clean_curr = _validate_academic_tag("curriculum_type", curriculum_type)
+            if clean_curr != (getattr(user, "curriculum_type", "") or ""):
+                user.curriculum_type = clean_curr
+                update_fields.append("curriculum_type")
+                changed_payload["curriculum_type"] = clean_curr
+
+        if grade_level is not None:
+            clean_grade = _validate_academic_tag("grade_level", grade_level)
+            if clean_grade != (getattr(user, "grade_level", "") or ""):
+                user.grade_level = clean_grade
+                update_fields.append("grade_level")
+                changed_payload["grade_level"] = clean_grade
+
+        if update_fields:
+            user.save(update_fields=[*update_fields, "updated_at"])
+            from apps.core_platform.models import AuditLog
+
+            AuditLog.objects.create(
+                actor_user=user,
+                action="PROFILE_UPDATE",
+                resource_type="User",
+                resource_id=str(user.id),
+                ip_address=_normalize_client_ip(ip_address) or "127.0.0.1",
+                user_agent=user_agent or "Browser",
+                payload=changed_payload,
+            )
+
+        return user
+
+    @staticmethod
+    def delete_own_account(
+        user: User,
+        password: Optional[str] = None,
+        confirm_delete: bool = False,
+        reason: str = "",
+        ip_address: str = "127.0.0.1",
+        user_agent: str = "Browser",
+    ) -> Dict[str, Any]:
+        """
+        Soft-deletes and anonymizes a customer account for Play Store / App Store
+        account deletion compliance while preserving financial/order FK integrity.
+        """
+        if user.is_staff or user.is_superuser:
+            raise PorasunaException(
+                code="STAFF_ACCOUNT_DELETE_BLOCKED",
+                message="অ্যাডমিন বা স্টাফ অ্যাকাউন্ট নিজে থেকে মুছে ফেলা যাবে না। সুপার অ্যাডমিনের সাথে যোগাযোগ করুন।",
+                status=403,
+            )
+
+        if user.has_usable_password():
+            if not password or not user.check_password(password):
+                raise InvalidCredentialsException(
+                    message="অ্যাকাউন্ট মুছতে সঠিক বর্তমান পাসওয়ার্ড প্রদান করুন।"
+                )
+        elif not confirm_delete:
+            raise PorasunaException(
+                code="VALIDATION_ERROR",
+                message="অ্যাকাউন্ট মুছে ফেলার নিশ্চিতকরণ (confirm_delete=true) আবশ্যক।",
+                details={"field": "confirm_delete"},
+                status=422,
+            )
+
+        from apps.core_platform.models import AuditLog
+        from apps.core_platform.notifications import deactivate_push_tokens_for_user
+
+        with transaction.atomic():
+            # Revoke all active sessions & devices
+            sess_qs = UserSession.objects.filter(user=user, is_revoked=False)
+            for sid in sess_qs.values_list("id", flat=True):
+                cache.set(f"revoked_sess:{sid}", True, timeout=86400)
+            revoked_sessions = sess_qs.update(is_revoked=True)
+
+            dev_qs = UserDevice.objects.filter(user=user, is_active=True)
+            for did in dev_qs.values_list("id", flat=True):
+                cache.set(f"revoked_dev:{did}", True, timeout=86400)
+            revoked_devices = dev_qs.update(is_active=False)
+
+            deactivate_push_tokens_for_user(user, all_devices=True)
+
+            # Anonymize PII while keeping immutable order/invoice FKs intact
+            user.email = None
+            user.phone = None
+            user.first_name = "Deleted"
+            user.last_name = "User"
+            user.avatar_url = None
+            user.curriculum_type = ""
+            user.grade_level = ""
+            user.email_verified = False
+            user.phone_verified = False
+            user.totp_secret = ""
+            user.totp_enabled = False
+            user.is_active = False
+            user.set_unusable_password()
+            user.token_version = (user.token_version or 0) + 1
+            user.save()
+            cache.set(f"user_ver:{user.id}", user.token_version, timeout=86400 * 30)
+
+            AuditLog.objects.create(
+                actor_user=user,
+                action="ACCOUNT_SELF_DELETE",
+                resource_type="User",
+                resource_id=str(user.id),
+                ip_address=_normalize_client_ip(ip_address) or "127.0.0.1",
+                user_agent=(user_agent or "Browser")[:500],
+                payload={
+                    "revoked_sessions": revoked_sessions,
+                    "revoked_devices": revoked_devices,
+                    "reason": (reason or "")[:200],
+                },
+            )
+
+        return {
+            "deleted": True,
+            "message": "আপনার অ্যাকাউন্টটি সফলভাবে মুছে ফেলা ও অ্যানোনিমাইজ করা হয়েছে।",
+        }
+
+    @staticmethod
     def social_login(
         provider: str,
         token: str,
@@ -2297,12 +2537,13 @@ class AuthService:
         last_name = ""
 
         if prov == "google":
-            expected_aud = (
+            expected_aud_raw = (
                 getattr(django_settings, "GOOGLE_OAUTH_CLIENT_ID", "")
                 or _os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
                 or _os.environ.get("NEXT_PUBLIC_GOOGLE_CLIENT_ID", "")
             ).strip()
-            if _strict_oauth_config and not expected_aud:
+            allowed_auds = parse_allowed_google_client_ids(expected_aud_raw)
+            if _strict_oauth_config and not allowed_auds:
                 raise PorasunaException(
                     code="SOCIAL_CONFIG_ERROR",
                     message="Google OAuth ক্লায়েন্ট আইডি কনফিগার করা নেই।",
@@ -2317,7 +2558,7 @@ class AuthService:
                 )
                 with urlrequest.urlopen(req, timeout=8) as resp:
                     info = _json.loads(resp.read().decode("utf-8"))
-                if expected_aud and info.get("aud") != expected_aud:
+                if allowed_auds and info.get("aud") not in allowed_auds:
                     raise UnauthorizedException(details={"message": "Google ক্লায়েন্ট আইডি মেলেনি।"})
             except UnauthorizedException:
                 raise
@@ -2330,7 +2571,11 @@ class AuthService:
                     )
                     with urlrequest.urlopen(treq, timeout=8) as resp:
                         info = _json.loads(resp.read().decode("utf-8"))
-                    if expected_aud and info.get("aud") != expected_aud and info.get("azp") != expected_aud:
+                    if (
+                        allowed_auds
+                        and info.get("aud") not in allowed_auds
+                        and info.get("azp") not in allowed_auds
+                    ):
                         raise UnauthorizedException(details={"message": "Google ক্লায়েন্ট আইডি মেলেনি।"})
                     if not info.get("given_name") and not info.get("name"):
                         try:

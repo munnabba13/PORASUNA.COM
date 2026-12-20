@@ -706,3 +706,128 @@ Master 20 Automated Security Gates Suite (tests/security/test_all_security_gates
   - Verified `porasuna.com/apps/web` with `npx tsc --noEmit` (0 errors).
 - [x] Consolidated Automated Test Suite:
   - All 128 tests across Phase 0 to Phase 9 and all 20 Security Gates pass with 100% success rate (`Ran 128 tests in 4.729s`, `OK`).
+
+---
+
+## PORASUNA Mobile Application — Phase Progress
+
+> **Isolated Mobile Workspace:** `E:\PORASUNA\porasuna app\`  
+> **Single Source of Truth Backend:** `E:\PORASUNA\porasuna.com\apps\api\` (`/api/v1/*`) — Unified database & business logic preserved.
+
+### Phase 0 — Complete Repository Audit & Mobile Blueprint
+- [x] Reconciled live codebase (`54` models across 5 Django apps, `40` migrations, `308` unique paths / `378` OpenAPI operations) against `docs/reconstruction/` and Next.js storefront/reader (`apps/web/`).
+- [x] Created mobile blueprint and 9 technical audit documents under `E:\PORASUNA\porasuna app\` (`PORASUNA_MOBILE_AUDIT_AND_ARCHITECTURE.md`, `finale prompt.md`, `docs/mobile/MOBILE_*.md`).
+
+### Phase 1 — Mobile Architecture, Foundation & Header Readiness
+- [x] **Toolchain Setup:** Installed Flutter `3.50.3` (`Dart 3.14.3`) at `C:\src\flutter`, configured Android SDK (`C:\Users\hi\AppData\Local\Android\Sdk`) + Android Studio JBR OpenJDK `25.0.4.1`, and installed NDK `28.2.13676358`, Build-Tools `36.0.0`, Platforms `35`/`36`, and CMake `3.22.1`. (iOS compilation noted as requiring macOS + Xcode.)
+- [x] **Backward-Compatible Backend Readiness (`apps/api`):**
+  - Updated `apps/users_auth/routers/shared.py:get_client_device_name` to honor `X-Device-Name` (stripped, clamped to 128 chars) with existing `HTTP_USER_AGENT` fallback.
+  - Added `X-Device-Name` to `SimpleCorsMiddleware._ALLOW_HEADERS` (`apps/core_platform/middleware.py`).
+  - Added tests: `MobileDeviceNameHeaderReadinessTestCase` (`apps/users_auth/tests.py`) and `MobileCorsHeadersTestCase` (`apps/core_platform/tests.py`).
+- [x] **Flutter Mobile Foundation (`E:\PORASUNA\porasuna app\`):**
+  - Flavor/env configuration via `--dart-define=APP_ENV` & `--dart-define=API_BASE_URL` with strict HTTPS validation in `prod` and zero hardcoded production secrets (`lib/core/config/app_config.dart`).
+  - Design system aligned with `apps/web` (`#0B836C` / `#075E59` emerald, Light/Dark Material 3 themes, bundled `HindSiliguri` 400–700 fonts, `bn`/`en` switcher, Bangladeshi/South Asian `৳` BDT & Bengali numeral formatters).
+  - `GoRouter` navigation shell (`Home`, `Catalog`, `Library`, `Profile` tabs + deep-link route stubs for `/login`, `/cart`, `/orders`, `/devices`, `/ebooks/:slug`, `/combos/:slug`, `/ref/:code`, `/read/:id`).
+  - Security & Identity layer: `flutter_secure_storage` token/device vault + stable 64-char hex `X-Device-Fingerprint` generator (`fp_default_fallback_hash` blocked) + `X-Device-Name`/`device_type` resolver (`lib/core/security/device_identity.dart`).
+  - `Dio` HTTP client (`lib/core/network/dio_client.dart`): standard `{success, data, meta}` / `PorasunaApiException` (`409 DEVICE_LIMIT_EXCEEDED`, `428 TOTP_REQUIRED`, etc.), security/request headers, UUIDv4 `Idempotency-Key` auto-attachment on financial mutations (preserved across 401 retries), and single-flight `Completer<String?>` 401 refresh lock.
+  - `Drift` (`sqlite3`) relational local DB (`lib/core/storage/app_database.dart` + generated `app_database.g.dart`) for catalog cache, encrypted book manifests, offline sync queue, and preferences.
+- [x] **Phase 1 Verification Gates:**
+  - Backend: `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 175 tests in 33.202s`, `OK`) & `manage.py check` (0 issues).
+  - Web: `npm run test:unit` (`4/4 pass`), `npx tsc --noEmit` (0 errors).
+  - Mobile: `flutter analyze` (0 issues), `flutter test` (13/13 passed), `flutter build apk --debug` (`build\app\outputs\flutter-apk\app-debug.apk` built cleanly).
+
+### Phase 2 — Authentication, Smart 2-Device Lock, Sessions & Profile
+- [x] **Backward-Compatible Backend Enhancements (`apps/users_auth`):**
+  - Added `PATCH /api/v1/auth/me` (`UpdateProfileSchema`, `AuthService.update_profile`, shared `_serialize_user_profile`) allowing validated updates to `first_name`, `last_name`, `curriculum_type`, and `grade_level` with `AuditLog(action="PROFILE_UPDATE")`.
+  - Added optional `device_type` on `DeviceSwapSchema` (`POST /api/v1/auth/device-challenge/swap`) normalized via `normalize_device_type` against `UserDevice.DEVICE_TYPES` (`WEB`, `ANDROID`, `IOS`), defaulting to the pending login token's `device_type`.
+  - Supported comma-separated `GOOGLE_OAUTH_CLIENT_ID` allowlists in `AuthService.social_login` (`parse_allowed_google_client_ids`) and exposed `google_client_ids` on `GET /api/v1/auth/social/config` while keeping single-ID `google_client_id` compatibility for web.
+  - Added `Phase2MobileAuthEnhancementsTestCase` in `apps/users_auth/tests.py` covering `PATCH /auth/me`, cross-platform Web + Android + iOS `409` device lock swap + evicted token revocation, and multi-client Google OAuth validation.
+- [x] **Mobile Auth, Security, Device Lock & Profile (`E:\PORASUNA\porasuna app\`):**
+  - Added `google_sign_in 7.2.0`, `flutter_facebook_auth 7.3.3` (with AGP 9 `resValues` + `--dart-define` Meta resource placeholders and `url_launcher 6.3.3` for `tel:01570263959` & `otpauth://`).
+  - Implemented `PorasunaValidators` (`+8801[3-9]\d{8}`, password rules), `AuthRepository`, `NativeSocialOAuthBridge`, `VaultPurgeService` (purges tokens, offline vault keys/files, and Drift user-scoped state while preserving hardware device fingerprint), and `AuthController` (`authControllerProvider` + `GoRouter` guards).
+  - Implemented UI screens & sheets: `LoginScreen` (Password, `LOGIN` OTP grant, `428 TOTP_REQUIRED` dialog, dynamic Google/Facebook buttons via `/auth/social/config`), `RegisterScreen` (with live password rules + `REGISTRATION` OTP challenge sheet), `DeviceSwapSheet` (`409 DEVICE_LIMIT_EXCEEDED` + `403 DEVICE_SWAP_MONTHLY_LIMIT` support call `01570263959`), `ForgotPasswordScreen` (3-step OTP + resend cooldown + reset), `ProfileScreen` (`GET`/`PATCH /auth/me`, `/me/phone`, `/change-password` token rotation, staff TOTP 2FA `/auth/2fa/*`, Logout/Logout All), and `DevicesAndSessionsScreen` (`/auth/devices*`, `/auth/sessions*`, `/auth/logout-others`).
+- [x] **Phase 2 Verification Gates:**
+  - Backend: `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 178 tests in 30.588s`, `OK`).
+  - Web: `npm run test:unit` (`4/4 pass`), `npx tsc --noEmit` (`0` errors).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`21/21` passed), `flutter build apk --debug` (`app-debug.apk` built cleanly, `212,392,508` bytes).
+
+### Phase 3 — Storefront, Discovery, Catalog, Combos, Cart & Student Library
+- [x] **Core Media & Transport Readiness (`E:\PORASUNA\porasuna app\`):**
+  - Updated `PorasunaFormatters.resolveMediaUrl` / `resolveCoverImageUrl` (`lib/core/utils/formatters.dart`) to mirror `apps/web/src/lib/utils.ts` (rewrites Google Drive `/file/d/{id}` and `?id={id}` sharing URLs to `https://drive.google.com/thumbnail?id={id}&sz=w800`, resolves relative `/media/...` & `/api/...` paths against `apiOrigin`, and blocks `javascript:`/`data:` URIs).
+  - Added `PorasunaApiClient.getRawBytes` (`lib/core/network/dio_client.dart`) for raw binary/HTML sample stream retrieval (`/ebooks/{id}/sample-stream`).
+  - Added `pdfrx 3.7.1` and `webview_flutter 4.14.1` (AGP `9.3.1`-compatible HTML + PDF sample rendering), extended `PorasunaStrings` (`bn`/`en` Phase 3 strings), and added cart count badge shortcut on `PorasunaShellScaffold`.
+- [x] **Storefront CMS, Catalog, Combos, Cart & Library Modules:**
+  - Storefront CMS (`lib/features/storefront/`): `StorefrontRepository`, `StorefrontHomeController`, `StorefrontHomeScreen` consuming `GET /public/settings` & `GET /public/testimonials` (scheduled/dismissible `frontend_announcements` banner persisted in Drift, `PageView` `frontend_hero_slides`, `grade_cards`, `frontend_stats_counters`, popular e-books, active combos, approved student testimonials, helpline call shortcut `tel:`).
+  - Catalog, Combos & Sample Preview (`lib/features/catalog/`): `CatalogRepository` (with Drift `CachedCatalogItems` offline fallback), `CatalogController` (`/categories`, `/authors`, `/ebooks` search & client sort `newest`/`popular`/`price_asc`/`price_desc`/`free`), `CatalogScreen`, `CombosScreen`, `EbookDetailScreen`, `ComboDetailScreen`, and watermark-free `SamplePreviewScreen` (`SampleStreamPayload.fromRaw` detecting `%PDF` magic bytes vs HTML fallback card).
+  - Cart & Library (`lib/features/cart/` & `lib/features/library/`): `CartRepository`/`CartController`/`CartScreen` (`/cart`, `POST /cart/items`, `DELETE /cart/items/{ebook_id}`, `ALREADY_ENTITLED`/`ITEM_ALREADY_IN_CART` handling, `0.00` BDT instant unlock via `POST /checkout` `promo_free` with `Idempotency-Key`, Phase 5 notice for paid gateways) and `LibraryRepository`/`LibraryController`/`LibraryScreen` (`/library`, reading progress bars, `is_download_allowed` badges, `/read/:id` launch, live `entitledEbookIdsProvider`).
+- [x] **Zero Backend/Web Regression:** Existing Django REST endpoints (`/public/settings`, `/public/testimonials`, `/categories`, `/authors`, `/ebooks*`, `/combos*`, `/library`, `/cart*`, free `/checkout`) reused directly without separate databases or payment ledgers.
+- [x] **Phase 3 Verification Gates:**
+  - Backend: `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 178 tests in 37.481s`, `OK`; `System check identified no issues`).
+  - Web: `npm run test:unit` (`4/4 pass`), `npx tsc --noEmit` (`0` errors).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`30/30` passed), `flutter build apk --debug` (`app-debug.apk` built cleanly, `256,990,151` bytes).
+
+### Phase 4 — Advanced E-Book Reader, AES-256-GCM DRM, TTS & Core Offline Vault
+- [x] **Cryptographic Delivery & Background Isolate Decryption (`lib/features/reader/data/drm_crypto_service.dart`):**
+  - Added `cryptography 2.9.0`, `crypto 3.0.8`, `just_audio 0.10.6`, and `flutter_tts 4.2.5`.
+  - Implemented `ReaderRepository` (`acquireReadToken`, `fetchCipherEnvelope`, `fetchAndDecryptOnlineBook`, `fetchGatedDownloadBytes`) parsing live `GET /api/v1/ebooks/{id}/read-token` (`stream_token`, `cipher_key`, `cipher_stream_url`, `stream_url`, `file_format`, `file_id`, `is_downloadable`) and `/cipher-stream`.
+  - Verified AAD (`{ebook_id}:{file_id}:{fp}`) and SHA-256 integrity inside background Dart Isolates (`Isolate.run`), keeping zero plaintext temp files on disk and enforcing 100% watermark-free display.
+- [x] **Dual-Format Protected Reader & OS Screen Shield:**
+  - **PDF Reader (`lib/features/reader/presentation/protected_pdf_viewer.dart`):** Renders decrypted `Uint8List` purely in PDFium RAM (`PdfViewer.data` / `PdfDocument.openData`), with dark-invert `ColorFiltered`, fit-width toggle, outline TOC drawer, page thumbnails grid, in-book text search, and `RoughPenScratchpadOverlay`.
+  - **HTML Reader (`lib/features/reader/presentation/protected_html_viewer.dart`):** Injects `porasuna-render-bridge` into in-memory HTML supporting `.pagedjs_page` / `.pagedjs_pages` pagination & `#MJX-SVG-global-cache` MathJax SVG scaling, 3 themes (`dark`, `light`, `sepia`), typography/reflow/margin CSS injection, in-book search, and disabled copy/context-menu/print/external URL navigation.
+  - **OS Screen Shield:** Implemented Android `WindowManager.LayoutParams.FLAG_SECURE` channel in `android/app/src/main/kotlin/com/porasuna/porasuna_mobile/MainActivity.kt`, iOS capture/recording/background blackout event bridge (`UIScreen.capturedDidChangeNotification`, `userDidTakeScreenshotNotification`, `willResignActiveNotification`) in `ios/Runner/AppDelegate.swift`, and Flutter `ScreenShieldService` + full-screen privacy curtain in `ProtectedReaderScreen`.
+- [x] **Encrypted Offline Vault, Cloud Sync & Bilingual TTS:**
+  - Implemented `OfflineVaultService` wrapping a random 256-bit vault key in OS Keystore/Keychain (`flutter_secure_storage`), writing `[12B IV][CT][16B TAG]` AES-256-GCM `.enc` blobs (`AAD = userId:ebookId:fileId:fp`) in `AppSupportDirectory/porasuna_vault/`, and purging revoked books when `LibraryController.refresh()` reconciles entitlements.
+  - Implemented bi-directional progress sync (`/ebooks/{id}/progress` with `X-Device-Name`, 15s debounce + exit flush + Drift sync queue fallback), bookmarks (`/bookmarks*`), study notes/highlights/flashcards (`/study-notes*`), study heartbeat & streak (`/study-heartbeat`, `/study-stats`), and profile reader preferences (`/reader/preferences`).
+  - Implemented `ReaderTtsService` streaming `POST /ebooks/{id}/tts` (`audio/mpeg`) from RAM via `just_audio` with automatic `flutter_tts` (`bn-BD` / `en-US`) offline/503 fallback and `POST /ebooks/{id}/tts/prepare-mode` Teacher/Dialogue/Revision presentation cards.
+  - Implemented gated clean download strictly when `is_downloadable == true` (`GET /read-stream?download=true`).
+- [x] **Phase 4 Verification Gates:**
+  - Backend: `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 178 tests in 39.058s`, `OK`; `System check identified no issues`).
+  - Web: `npm run test:unit` (`4/4 pass`), `npx tsc --noEmit` (`0` errors).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`36/36` passed, including real AES-256-GCM vector cross-check generated from `apps/ebooks/crypto_drm.py`), `flutter build apk --debug` (`app-debug.apk` built cleanly, `257,836,009` bytes).
+
+### Phase 5 — Payments (bKash, 4-Channel MFS/QR), Coupons, Orders, Invoices & Accounting Integration
+- [x] **Backward-Compatible Backend Enrichment (`apps/commerce`):**
+  - Extracted shared `_serialize_primary_order_payment` and `_serialize_customer_order_items` (resolving cover media URLs via `resolve_media_url`) in `apps/commerce/api.py`.
+  - Enriched `GET /api/v1/orders/{order_id}` (`get_order_endpoint`) backward-compatibly with `receipt_status`, `combo_id`, `combo_title`, `payment`, `refunded_amount`, and `refunds[]` while preserving `invoice_number`, `transaction_id`, `payment_gateway`, and all existing fields.
+  - Added `Phase5MobileOrderEnrichmentTestCase` in `apps/commerce/tests.py` verifying `merchant_bkash` checkout, admin approval, entitlement creation, balanced double-entry `JournalLine` entries (`debit == credit`), and `GET /orders/{id}` refund exposure.
+- [x] **Mobile Commerce, Payment Gateways, Orders & Invoices (`E:\PORASUNA\porasuna app\`):**
+  - Fixed `PorasunaApiClient.getRawBytes` & `postRawBytes` header merging in `lib/core/network/dio_client.dart` (`'Accept': '*/*'` before caller headers) so explicit `Accept: text/html` requests pass through cleanly to `GET /orders/{order_id}/invoice`.
+  - Ported `apps/web/src/lib/payment-config.ts` rules into `lib/features/commerce/domain/commerce_models.dart` (`PaymentGatewayConfig`, `ManualProviderChoice` isolating `manual_bkash`, `merchant_bkash`, `manual_nagad`, `merchant_nagad`, and `officialPaymentSupportPhone = '01570263959'`), suppressing unconfigured Online Nagad cleanly.
+  - Implemented `CommerceRepository` & Riverpod providers (`lib/features/commerce/data/commerce_repository.dart`, `lib/features/commerce/presentation/commerce_controller.dart`) across `/public/settings`, `/public/payment-qr/{qr_id}`, `/coupons/apply`, `/checkout`, `/checkout/combo`, `/checkout/bkash/create-payment`, `/checkout/bkash/callback`, `/checkout/manual`, `/orders`, `/orders/{id}`, and `/orders/{id}/invoice` (JSON + HTML).
+  - Implemented `CheckoutScreen` (Cart + Combo unified checkout, coupon `Idempotency-Key` + 15-minute reservation countdown + `0.00` BDT instant unlock, Online bKash gateway + `BkashWebViewScreen` HTTPS guard intercepting `/pay/callback`, 4-channel MFS + QR viewer + `tel:01570263959` helpline + 4s SMS-webhook polling) and `OrdersScreen` / `OrderDetailScreen` / `InvoiceScreen` (`ALL`/`COMPLETED`/`PENDING`, refunds summary, JSON/HTML invoice toggle).
+  - Wired `/checkout`, `/orders`, `/orders/:id`, and `/orders/:id/invoice` in `lib/app/router.dart`, connected `CartScreen` and `ComboDetailScreen`, added `my_orders_tile` in `ProfileScreen`, and added `bn`/`en` labels in `lib/core/l10n/app_localizations.dart`.
+- [x] **Phase 5 Verification Gates:**
+  - Backend: `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 179 tests in 31.259s`, `OK`; `System check identified no issues (0 silenced)`).
+  - Web: `npm run test:unit` (`4/4` pass), `npx tsc --noEmit` (`0` errors).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`41/41` passed, including `commerce_payment_unit_test.dart` & `checkout_and_orders_flow_test.dart`), `flutter build apk --debug` (`app-debug.apk` built cleanly, `257,930,827` bytes).
+
+### Phase 6 — Marketing, Referral, Partner Portal, Notifications & Offline Sync
+- [x] **Backward-Compatible Backend Push Tokens, Notifications Inbox & Sync Conflict Guards (`apps/core_platform`, `apps/users_auth`, `apps/ebooks`):**
+  - Added `PushDeviceToken` and `UserNotification` models + migration `apps/core_platform/migrations/0008_pushdevicetoken_usernotification.py`, indexed per `(user, device_fingerprint)` and idempotent `(user, outbox_event_id)`.
+  - Added `/api/v1/notifications/push-tokens` (`POST`/`DELETE`), `/api/v1/notifications`, `/api/v1/notifications/{id}/read`, and `/api/v1/notifications/read-all` in `apps/core_platform/notifications.py` (with best-effort FCM dispatch gated by `FCM_SERVER_KEY` env var and automatic token deactivation on invalid registration).
+  - Hooked `TransactionalOutboxEvent` dispatches (`ORDER_PURCHASE_COMPLETED`, `ORDER_REFUND_COMPLETED`, `USER_DEVICE_SWAPPED`) into `apps/core_platform/outbox.py` to record persistent `UserNotification` rows, and wired automatic `PushDeviceToken` deactivation + swap outbox publishing inside `AuthService.swap_device`, `AuthService.disconnect_device`, and `AuthService.logout` (`apps/users_auth/services.py`).
+  - Added optional `client_timestamp` monotonic conflict guard to `POST /api/v1/ebooks/{id}/progress` (`apps/ebooks/api.py`) so stale offline updates ignore older client timestamps without regressing web progress.
+  - Added tests: `Phase6PushAndNotificationsTestCase` (`apps/core_platform/tests.py`), `test_offline_progress_monotonic_timestamp_conflict_guard` (`apps/ebooks/tests.py`), and `test_mobile_deep_link_referral_attribution_and_commission_record` (`apps/commerce/tests.py`).
+- [x] **Mobile Referrals, Partner Portal, Testimonials, Push & Background Sync (`E:\PORASUNA\porasuna app\`):**
+  - Added `app_links`, `connectivity_plus`, `workmanager`, `flutter_local_notifications`, `firebase_core`, `firebase_messaging`, and `share_plus` in `pubspec.yaml`; updated `android/app/build.gradle.kts` (`compileSdk = maxOf(37, flutter.compileSdkVersion)` + `coreLibraryDesugaring`), Android App Links (`/ref`, `/ebooks/`, `/combos/`, `/orders`, `/partner` + `porasuna://`) in `AndroidManifest.xml`, iOS Universal Links in `Runner.entitlements`/`Info.plist`, and setup instructions in `docs/mobile/MOBILE_APP_LINKS_SETUP.md`.
+  - Implemented `MarketingRepository` (`lib/features/marketing/data/marketing_repository.dart`), `ReferralAttributionService` (`30`-day Drift-persisted window, offline fallback, body injection into Cart/Checkout `POST /checkout*`, single bind via `POST /referrals/bind`), `ReferralCaptureScreen`, `PartnerApplyScreen`, `PartnerDashboardScreen` (KPIs, masked customer IDs, 7-day cooling-off notice, coupons, payouts), and `StudentTestimonialSheet`.
+  - Implemented `NotificationsRepository`, `PushCoordinatorService` (defensive `FirebaseAndLocalPushBridge` gracefully skipped when Firebase configs are absent in local dev), `NotificationsController`, and `NotificationsScreen` (CMS `frontend_announcements` + `UserNotification` inbox) plus shell badge & Profile shortcuts.
+  - Upgraded `AppDatabase` (`schemaVersion: 2`, `CachedKeyValues` table) with Drift offline read-through caches across `StorefrontRepository` (`/public/settings`, `/public/testimonials`), `CatalogRepository` (`/categories`, `/authors`, `/ebooks`, `/combos`, detail views), `LibraryRepository` (`/library`, reconciling offline vault only on authoritative server responses), and `NotificationsRepository`; wired `OfflineSyncEngine` & `Workmanager` + `ConnectivityMonitor` in `ReaderController` and `PorasunaApp`.
+- [x] **Phase 6 Verification Gates:**
+  - Backend: `python manage.py check --settings=config.settings.test` (0 issues) & `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 183 tests in 37.798s`, `OK`).
+  - Web: `npm run test:unit` (`4/4` pass), `npx tsc --noEmit` (`0` errors).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`45/45` passed, including `referral_and_partner_test.dart` & `notifications_and_offline_sync_test.dart`), `flutter build apk --debug` (`app-debug.apk` built cleanly, `259,393,153` bytes).
+
+### Phase 7 — Complete QA, Security Hardening & Production Release
+- [x] **Production Release & Security Hardening (`porasuna app/`):**
+  - Hardened `AppConfig.fromEnvironment()` (`lib/core/config/app_config.dart`) to default `kReleaseMode` builds to `AppEnvironment.prod` (`https://porasuna.com/api/v1`) and reject cleartext HTTP endpoints across `prod`, `staging`, and release modes.
+  - Tightened `BkashWebViewScreen.isTrustedGatewayUri` (`lib/features/commerce/presentation/bkash_webview_screen.dart`) to require HTTPS on `*.porasuna.com` and `*.bka.sh`/`*.bkash.com`, and added `window.open` suppression in `ProtectedHtmlViewer` (`lib/features/reader/presentation/protected_html_viewer.dart`).
+  - Configured Android release builds (`android/app/build.gradle.kts`, `android/app/proguard-rules.pro`, `AndroidManifest.xml`, `backup_rules.xml`, `data_extraction_rules.xml`, `MainActivity.kt`) with R8/ProGuard shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`), optional `android/key.properties` release upload signing, `allowBackup="false"` + backup exclusion of `porasuna_vault`/`porasuna_mobile.sqlite`/`FlutterSecureStorage`, `usesCleartextTraffic="false"`, `FLAG_SECURE`, and `WebView.setWebContentsDebuggingEnabled(false)` in non-debuggable builds.
+  - Hardened iOS release configurations (`ios/Podfile`, `ios/Runner/Info.plist`, `ios/Runner/AppDelegate.swift`) with `NSAllowsArbitraryLoads = false`, `ITSAppUsesNonExemptEncryption = false`, `Application Support/porasuna_vault` iCloud backup exclusion (`isExcludedFromBackup = true`), `willResignActiveNotification` native App Switcher privacy curtain, and updated honest iOS DRM limitation notes in `docs/mobile/MOBILE_DRM_ARCHITECTURE.md`.
+- [x] **CI Workflow, Security Penetration Tests & Store Checklists:**
+  - Added automated security & DRM penetration test suite (`test/security/phase7_security_penetration_test.dart`), mobile GitHub Actions CI workflow (`.github/workflows/mobile-ci.yml`), and Play Store / App Store submission guide (`docs/mobile/MOBILE_STORE_RELEASE_CHECKLIST.md`); updated `.gitignore` to ignore Firebase credential files and symbolication output.
+  - Installed Android SDK `cmdline-tools;latest` (`apkanalyzer`) so Flutter release AAB debug-symbol stripping verification executes cleanly end-to-end.
+- [x] **Phase 7 Final Verification Gates:**
+  - Backend: `python manage.py check --settings=config.settings.test` (0 issues), `python manage.py makemigrations --check --dry-run --settings=config.settings.test` (`No changes detected`), `python manage.py check --deploy --settings=config.settings.prod` (0 issues), and `python manage.py test apps --settings=config.settings.test --verbosity=1` (`Ran 183 tests in 35.832s`, `OK`).
+  - Web: `npm run test:unit` (`4/4` pass), `npx tsc --noEmit` (`0` errors), and `npm run build` (Next.js `15.5.29` production build succeeded cleanly).
+  - Mobile: `flutter analyze` (`0` issues), `flutter test -r expanded` (`51/51` passed), `flutter build apk --release --obfuscate --split-debug-info=build/symbols --dart-define=APP_ENV=prod --dart-define=API_BASE_URL=https://porasuna.com/api/v1` (`app-release.apk`, `87,990,718` bytes), and `flutter build appbundle --release --obfuscate --split-debug-info=build/symbols --dart-define=APP_ENV=prod --dart-define=API_BASE_URL=https://porasuna.com/api/v1` (`app-release.aab`, `79,587,552` bytes; native debug symbols stripped + R8 `mapping.txt` `31,546,434` bytes). *(Note: iOS `.ipa` compilation/archiving remains gated on macOS + Xcode via `.github/workflows/mobile-ci.yml`.)*

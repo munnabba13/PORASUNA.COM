@@ -23,6 +23,7 @@ import {
   syncAuthCookies,
 } from "@/lib/auth-storage";
 import { getSafeRedirectPath } from "@/lib/redirect-utils";
+import { postClearUserCacheToSw } from "@/components/pwa/device-detection";
 
 interface AuthContextValue {
   user: StoredAuthUser | null;
@@ -228,6 +229,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setCartCount(0);
       clearAuthSession();
+      void postClearUserCacheToSw();
 
       try {
         await apiClient

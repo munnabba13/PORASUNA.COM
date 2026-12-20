@@ -773,6 +773,14 @@ export function Header() {
                           <span>{t("nav_devices")}</span>
                         </Link>
                         <Link
+                          href="/download-app"
+                          onClick={() => setProfileDropdownOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-[#0b836c] transition"
+                        >
+                          <Smartphone className="h-4 w-4 text-emerald-600" />
+                          <span>{language === "en" ? "Download App (APK / iOS)" : "অ্যাপ ডাউনলোড (APK / iOS)"}</span>
+                        </Link>
+                        <Link
                           href="/partner/dashboard"
                           onClick={() => setProfileDropdownOpen(false)}
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-[#0b836c] transition"
@@ -927,6 +935,20 @@ export function Header() {
             >
               <span>{t("nav_orders")}</span>
               {isOrdersActive && <span className="h-2 w-2 rounded-full bg-white shadow-sm" />}
+            </Link>
+            <Link
+              href="/download-app"
+              onClick={() => setMobileMenuOpen(false)}
+              className={mobileNavClass(Boolean(pathname?.startsWith("/download-app")))}
+            >
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-emerald-600" />
+                <span>
+                  {language === "en"
+                    ? "Download App (Android & iOS)"
+                    : "অ্যাপ ডাউনলোড (Android ও iOS)"}
+                </span>
+              </div>
             </Link>
             <Link
               href="/partner/apply"

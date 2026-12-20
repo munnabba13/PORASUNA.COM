@@ -3721,6 +3721,441 @@ class PhaseCSecurityAuditHardeningTests(TestCase):
         self.assertEqual(me_after.status_code, 401)
 
 
+class MobileDeviceNameHeaderReadinessTestCase(TestCase):
+    """Phase 1 Mobile Readiness: Verify X-Device-Name header handling & Web fallback compatibility."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = Client()
+        Role.objects.get_or_create(id="CUSTOMER", defaults={"name": "Customer", "is_system_role": True})
+        self.student = User.objects.create_user(
+            email="mobile_dev_hdr@porasuna.com",
+            phone="+8801711110099",
+            password="MobilePass@2026!",
+            first_name="Mobile",
+        )
+        UserRole.objects.create(user=self.student, role_id="CUSTOMER")
+
+    def test_login_honors_x_device_name_header_and_preserves_web_fallback(self):
+        fp_mobile = "fp_mobile_hdr_" + ("a" * 50)
+        res_mobile = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": self.student.email,
+                "password": "MobilePass@2026!",
+                "device_fingerprint": fp_mobile,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="Pixel 8 Pro (Android 15)",
+            HTTP_USER_AGENT="Dart/3.6 (dart:io)",
+        )
+        self.assertEqual(res_mobile.status_code, 200, res_mobile.content)
+        dev_mobile = UserDevice.objects.get(user=self.student, device_fingerprint=fp_mobile)
+        self.assertEqual(dev_mobile.device_name, "Pixel 8 Pro (Android 15)")
+        self.assertEqual(dev_mobile.device_type, "ANDROID")
+
+        # Web fallback without X-Device-Name or body device_name preserves Desktop/Mobile Browser detection
+        fp_web = "fp_web_fallback_" + ("b" * 48)
+        res_web = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": self.student.email,
+                "password": "MobilePass@2026!",
+                "device_fingerprint": fp_web,
+                "device_type": "WEB",
+            }),
+            content_type="application/json",
+            HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        )
+        self.assertEqual(res_web.status_code, 200, res_web.content)
+        dev_web = UserDevice.objects.get(user=self.student, device_fingerprint=fp_web)
+        self.assertEqual(dev_web.device_name, "Web Browser (Desktop)")
+
+    def test_get_client_device_name_clamps_to_128_chars_and_handles_blank(self):
+        from types import SimpleNamespace
+        from apps.users_auth.routers.shared import get_client_device_name
+
+        long_name = "X" * 200
+        req_long = SimpleNamespace(
+            headers={"X-Device-Name": f"  {long_name}  "},
+            META={"HTTP_USER_AGENT": "Dart/3.6"},
+        )
+        resolved = get_client_device_name(req_long)
+        self.assertEqual(len(resolved), 128)
+
+        req_blank = SimpleNamespace(
+            headers={"X-Device-Name": "   "},
+            META={"HTTP_USER_AGENT": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"},
+        )
+        self.assertEqual(get_client_device_name(req_blank), "Mobile Browser")
+
+
+class Phase2MobileAuthEnhancementsTestCase(TestCase):
+    def setUp(self):
+        self.client = Client()
+        Role.objects.get_or_create(id="CUSTOMER", defaults={"name": "Customer"})
+        self.student = User.objects.create_user(
+            email="phase2_student@porasuna.com",
+            phone="+8801711223344",
+            password="StrongPassword123!",
+            first_name="Rafiq",
+            last_name="Ahmed",
+        )
+        UserRole.objects.get_or_create(user=self.student, role_id="CUSTOMER")
+
+    def test_patch_me_updates_profile_creates_audit_log_and_validates(self):
+        fp = "c" * 64
+        login_res = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase2_student@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="OnePlus 12 (Android 15)",
+        )
+        self.assertEqual(login_res.status_code, 200)
+        access_tok = login_res.json()["data"]["access_token"]
+
+        # Empty first_name rejected with 422
+        bad_res = self.client.patch(
+            "/api/v1/auth/me",
+            data=json.dumps({"first_name": "   "}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {access_tok}",
+        )
+        self.assertEqual(bad_res.status_code, 422)
+
+        # Valid update persists fields & records AuditLog
+        ok_res = self.client.patch(
+            "/api/v1/auth/me",
+            data=json.dumps({
+                "first_name": "  Tanvir ",
+                "last_name": " Hasan ",
+                "curriculum_type": "english_version",
+                "grade_level": "admission",
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {access_tok}",
+        )
+        self.assertEqual(ok_res.status_code, 200, ok_res.content)
+        data = ok_res.json()["data"]
+        self.assertEqual(data["first_name"], "Tanvir")
+        self.assertEqual(data["last_name"], "Hasan")
+        self.assertEqual(data["curriculum_type"], "ENGLISH_VERSION")
+        self.assertEqual(data["grade_level"], "ADMISSION")
+
+        from apps.core_platform.models import AuditLog
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor_user=self.student,
+                action="PROFILE_UPDATE",
+                resource_id=str(self.student.id),
+            ).exists()
+        )
+
+    def test_cross_platform_web_plus_mobile_device_lock_and_swap_with_device_type(self):
+        fp_web = "1" * 64
+        fp_android = "2" * 64
+        fp_ios = "3" * 64
+
+        res_web = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase2_student@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp_web,
+                "device_type": "WEB",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res_web.status_code, 200)
+        web_access = res_web.json()["data"]["access_token"]
+        web_dev_id = res_web.json()["data"]["device_id"]
+
+        res_android = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase2_student@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp_android,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="Pixel 8 (Android 15)",
+        )
+        self.assertEqual(res_android.status_code, 200)
+        android_dev_id = res_android.json()["data"]["device_id"]
+
+        # Verify distinct slots & device types in DB
+        self.assertEqual(UserDevice.objects.get(id=web_dev_id).device_type, "WEB")
+        self.assertEqual(UserDevice.objects.get(id=android_dev_id).device_type, "ANDROID")
+
+        # 3rd login (iOS) triggers 409 DEVICE_LIMIT_EXCEEDED
+        res_ios_409 = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase2_student@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp_ios,
+                "device_type": "IOS",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="iPhone 15 (iOS 18)",
+        )
+        self.assertEqual(res_ios_409.status_code, 409)
+        body_409 = res_ios_409.json()
+        self.assertEqual(body_409["error"]["code"], "DEVICE_LIMIT_EXCEEDED")
+        pending_token = body_409["error"]["details"]["pending_login_token"]
+
+        # Swap out Web slot cleanly with explicit device_type="IOS"
+        swap_res = self.client.post(
+            "/api/v1/auth/device-challenge/swap",
+            data=json.dumps({
+                "pending_login_token": pending_token,
+                "device_id_to_replace": web_dev_id,
+                "device_fingerprint": fp_ios,
+                "device_name": "iPhone 15 (iOS 18)",
+                "device_type": "IOS",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(swap_res.status_code, 200, swap_res.content)
+        swap_data = swap_res.json()["data"]
+        self.assertEqual(swap_data["active_slot"], 1)
+        new_ios_dev = UserDevice.objects.get(id=swap_data["new_device_id"])
+        self.assertEqual(new_ios_dev.device_type, "IOS")
+        self.assertEqual(new_ios_dev.device_name, "iPhone 15 (iOS 18)")
+
+        # Old evicted Web token can no longer access /auth/me
+        me_evicted = self.client.get(
+            "/api/v1/auth/me",
+            HTTP_AUTHORIZATION=f"Bearer {web_access}",
+        )
+        self.assertEqual(me_evicted.status_code, 401)
+
+    def test_google_multi_client_id_allowlist_and_social_config(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+
+        class _FakeResp:
+            def __init__(self, payload: dict):
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        multi_ids = "web-id.apps.googleusercontent.com, ios-id.apps.googleusercontent.com , android-id.apps.googleusercontent.com"
+        with override_settings(GOOGLE_OAUTH_CLIENT_ID=multi_ids):
+            cfg_res = self.client.get("/api/v1/auth/social/config")
+            self.assertEqual(cfg_res.status_code, 200)
+            cfg = cfg_res.json()["data"]
+            self.assertEqual(cfg["google_client_id"], "web-id.apps.googleusercontent.com")
+            self.assertEqual(
+                cfg["google_client_ids"],
+                [
+                    "web-id.apps.googleusercontent.com",
+                    "ios-id.apps.googleusercontent.com",
+                    "android-id.apps.googleusercontent.com",
+                ],
+            )
+
+            # Accept iOS client ID from allowlist
+            with patch(
+                "urllib.request.urlopen",
+                return_value=_FakeResp({
+                    "aud": "ios-id.apps.googleusercontent.com",
+                    "email": "phase2_student@porasuna.com",
+                    "email_verified": "true",
+                    "given_name": "Rafiq",
+                    "family_name": "Ahmed",
+                }),
+            ):
+                ok_social = self.client.post(
+                    "/api/v1/auth/social/login",
+                    data=json.dumps({
+                        "provider": "google",
+                        "token": "fake_ios_id_token",
+                        "device_fingerprint": "4" * 64,
+                        "device_type": "IOS",
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(ok_social.status_code, 200, ok_social.content)
+
+            # Reject unknown client ID
+            with patch(
+                "urllib.request.urlopen",
+                return_value=_FakeResp({
+                    "aud": "evil-client.apps.googleusercontent.com",
+                    "email": "phase2_student@porasuna.com",
+                    "email_verified": "true",
+                }),
+            ):
+                bad_social = self.client.post(
+                    "/api/v1/auth/social/login",
+                    data=json.dumps({
+                        "provider": "google",
+                        "token": "evil_token",
+                        "device_fingerprint": "4" * 64,
+                        "device_type": "IOS",
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad_social.status_code, 401)
+
+
+class P0AuditRegressionTestCase(TestCase):
+    """Regression tests covering P0 mobile/web parity audit fixes."""
+
+    def setUp(self):
+        self.client = Client()
+        self.fp = "a" * 64
+        self.student = User.objects.create_user(
+            email="delete_me@porasuna.com",
+            phone="+8801711223399",
+            first_name="Delete",
+            last_name="Student",
+            password="StrongPassword123!",
+        )
+        self.staff = User.objects.create_user(
+            email="staff_keep@porasuna.com",
+            first_name="Staff",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+
+    def _login(self, email: str) -> str:
+        res = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": email,
+                "password": "StrongPassword123!",
+                "device_fingerprint": self.fp,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["data"]["access_token"]
+
+    def test_delete_own_account_lifecycle(self):
+        from apps.core_platform.models import PushDeviceToken
+
+        student_tok = self._login("delete_me@porasuna.com")
+        staff_tok = self._login("staff_keep@porasuna.com")
+
+        # Register push token for student
+        self.client.post(
+            "/api/v1/notifications/push-tokens",
+            data=json.dumps({
+                "fcm_token": "fcm_delete_test_token_123456",
+                "platform": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {student_tok}",
+            HTTP_X_DEVICE_FINGERPRINT=self.fp,
+        )
+
+        # Missing fingerprint on DELETE /notifications/push-tokens must fail 400
+        bad_del_push = self.client.delete(
+            "/api/v1/notifications/push-tokens",
+            HTTP_AUTHORIZATION=f"Bearer {student_tok}",
+        )
+        self.assertEqual(bad_del_push.status_code, 400)
+        self.assertEqual(bad_del_push.json()["error"]["code"], "DEVICE_FINGERPRINT_REQUIRED")
+
+        # Staff account self-deletion blocked
+        staff_res = self.client.delete(
+            "/api/v1/auth/me",
+            data=json.dumps({"password": "StrongPassword123!"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {staff_tok}",
+        )
+        self.assertEqual(staff_res.status_code, 403)
+
+        # Wrong password rejected
+        bad_pw_res = self.client.delete(
+            "/api/v1/auth/me",
+            data=json.dumps({"password": "WrongPassword999!"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {student_tok}",
+        )
+        self.assertEqual(bad_pw_res.status_code, 401)
+
+        # Valid deletion anonymizes PII & revokes session/device/push tokens
+        ok_res = self.client.delete(
+            "/api/v1/auth/me",
+            data=json.dumps({"password": "StrongPassword123!", "reason": "testing"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {student_tok}",
+        )
+        self.assertEqual(ok_res.status_code, 200, ok_res.content)
+        self.assertTrue(ok_res.json()["data"]["deleted"])
+
+        self.student.refresh_from_db()
+        self.assertFalse(self.student.is_active)
+        self.assertIsNone(self.student.email)
+        self.assertIsNone(self.student.phone)
+        self.assertEqual(self.student.first_name, "Deleted")
+        self.assertFalse(PushDeviceToken.objects.filter(user=self.student, is_active=True).exists())
+        self.assertFalse(UserDevice.objects.filter(user=self.student, is_active=True).exists())
+
+        # Former JWT is immediately invalid
+        me_after = self.client.get(
+            "/api/v1/auth/me",
+            HTTP_AUTHORIZATION=f"Bearer {student_tok}",
+        )
+        self.assertEqual(me_after.status_code, 401)
+
+    def test_bkash_create_payment_strips_orm_instance(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+        from apps.commerce.models import Order
+
+        tok = self._login("delete_me@porasuna.com")
+        order = Order.objects.create(
+            user=self.student,
+            order_number="ORD-BK-TEST-99",
+            subtotal_amount=Decimal("200.00"),
+            discount_amount=Decimal("0.00"),
+            payable_amount=Decimal("200.00"),
+            order_status="PENDING",
+        )
+        fake_res = {
+            "payment": object(),
+            "payment_id": "BK_TEST_999",
+            "bkash_redirect_url": "https://tokenized.pay.bka.sh/v1/checkout/BK_TEST_999",
+            "order_number": order.order_number,
+            "payable_amount": "200.00",
+        }
+        with patch("apps.commerce.api.is_payment_gateway_enabled", return_value=True), \
+             patch("apps.commerce.api.BKashPaymentGateway.create_payment", return_value=fake_res):
+            res = self.client.post(
+                "/api/v1/checkout/bkash/create-payment",
+                data=json.dumps({"order_id": str(order.id)}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {tok}",
+                HTTP_IDEMPOTENCY_KEY="bk-regression-key-1",
+            )
+        self.assertEqual(res.status_code, 200, res.content)
+        data = res.json()["data"]
+        self.assertNotIn("payment", data)
+        self.assertEqual(data["payment_id"], "BK_TEST_999")
+        self.assertEqual(data["order_id"], str(order.id))
+
+
+
+
 
 
 

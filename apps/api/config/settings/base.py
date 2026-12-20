@@ -204,4 +204,11 @@ if EMAIL_HOST and EMAIL_HOST != 'localhost':
 else:
     EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
 
+# App Distribution (Direct Android APK Storage & iOS PWA Config)
+APP_APK_MAX_UPLOAD_MB = max(10, min(500, int(os.getenv('APP_APK_MAX_UPLOAD_MB', '200'))))
+APP_RELEASES_STORAGE_PATH = os.getenv(
+    'APP_RELEASES_STORAGE_PATH',
+    str(BASE_DIR / 'data' / 'app_releases'),
+)
+
 

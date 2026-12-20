@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Sliders, Activity, ShieldCheck, Layers } from "lucide-react";
+import { Sliders, Activity, ShieldCheck, Layers, Smartphone } from "lucide-react";
 
 const CORE_PLATFORM_TABS = [
   {
@@ -28,6 +28,12 @@ const CORE_PLATFORM_TABS = [
     href: "/dashboard/settings/outbox",
     label: "আউটবক্স ইভেন্টস",
     icon: Layers,
+    activeClass: "bg-[#0b836c] text-white shadow-xs",
+  },
+  {
+    href: "/dashboard/settings/app-downloads",
+    label: "অ্যাপ ডাউনলোড ও PWA",
+    icon: Smartphone,
     activeClass: "bg-[#0b836c] text-white shadow-xs",
   },
 ];

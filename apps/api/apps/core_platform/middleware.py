@@ -17,7 +17,7 @@ class SimpleCorsMiddleware(MiddlewareMixin):
     """
     _ALLOW_HEADERS = (
         "Content-Type, Authorization, X-Request-Id, Idempotency-Key, "
-        "X-Device-Fingerprint, X-Turnstile-Token, X-Admin-Preview, Accept, Origin, X-Requested-With, Range"
+        "X-Device-Fingerprint, X-Device-Name, X-Turnstile-Token, X-Admin-Preview, Accept, Origin, X-Requested-With, Range"
     )
 
     @staticmethod
@@ -122,13 +122,20 @@ class RateLimiterMiddleware(MiddlewareMixin):
         client_ip = get_trusted_client_ip(request)
         path_norm = request.path_info.rstrip("/")
         tier = "public"
+        rl_subject = client_ip
         raw_auth_token = getattr(request, "auth_token", None)
         if raw_auth_token:
             from apps.core_platform.tokens import verify_token
-            if verify_token(raw_auth_token, expected_type="access"):
+            payload = verify_token(raw_auth_token, expected_type="access")
+            if payload:
                 tier = "student"
+                sub = str(payload.get("sub") or "").strip()
+                if sub:
+                    # Scope authenticated limits by user ID to prevent Bangladesh mobile CGNAT collisions.
+                    rl_subject = f"user:{sub}"
         elif getattr(request, "user", None) and getattr(request.user, "is_authenticated", False):
             tier = "student"
+            rl_subject = f"user:{request.user.pk}"
 
         is_sensitive_endpoint = (
             path_norm == "/api/v1/coupons/apply"
@@ -138,12 +145,12 @@ class RateLimiterMiddleware(MiddlewareMixin):
             or (path_norm.startswith("/api/v1/admin/ebooks/") and "/upload" in path_norm)
         )
         if request.method == "POST" and path_norm == "/api/v1/coupons/apply":
-            max_req, win_sec, rl_key = 15, 60, f"{client_ip}:coupon_apply"
+            max_req, win_sec, rl_key = 15, 60, f"{rl_subject}:coupon_apply"
         elif request.method == "POST" and (path_norm.startswith("/api/v1/checkout") or path_norm.startswith("/api/v1/pay/req/")):
-            max_req, win_sec, rl_key = 30, 60, f"{client_ip}:checkout"
+            max_req, win_sec, rl_key = 30, 60, f"{rl_subject}:checkout"
         else:
             limits = self.limiter.DEFAULT_TIERS.get(tier, (120, 60))
-            max_req, win_sec, rl_key = limits[0], limits[1], f"{client_ip}:{tier}"
+            max_req, win_sec, rl_key = limits[0], limits[1], f"{rl_subject}:{tier}"
 
         allowed, remaining, retry_after = self.limiter.is_allowed(
             rl_key,

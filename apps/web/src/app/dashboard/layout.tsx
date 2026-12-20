@@ -168,6 +168,7 @@ const PORASUNA_CATALOG_SECTIONS: CatalogSection[] = [
       { name: "সিস্টেম ও সার্ভার হেলথ (System Health)", url: "/dashboard/settings/health", icon: HeartPulse },
       { name: "সিকিউরিটি ও অডিট লগ (Audit Logs)", url: "/dashboard/settings/audit", icon: FileSearch },
       { name: "আউটবক্স ট্রানজ্যাকশন ইভেন্টস (Outbox)", url: "/dashboard/settings/outbox", icon: Send },
+      { name: "অ্যাপ ডাউনলোড ও PWA (APK / iOS)", url: "/dashboard/settings/app-downloads", icon: Smartphone, badge: "নতুন" },
     ],
   },
   {

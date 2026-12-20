@@ -1446,6 +1446,7 @@ class ReadingProgressInput(Schema):
     scroll_offset_ratio: Optional[float] = 0.0
     reading_percentage: Optional[float] = None
     device_name: Optional[str] = None
+    client_timestamp: Optional[str] = None
 
 
 def _ensure_ebook_study_access(user: User, ebook: EBook) -> None:
@@ -1522,6 +1523,34 @@ def save_reading_progress_endpoint(request, ebook_id: str, payload: ReadingProgr
 
     dev_name = payload.device_name or request.META.get('HTTP_X_DEVICE_NAME') or "Web Browser"
 
+    from datetime import timezone as dt_timezone
+    from django.utils.dateparse import parse_datetime
+
+    client_dt = None
+    if payload.client_timestamp:
+        parsed_dt = parse_datetime(str(payload.client_timestamp).strip())
+        if parsed_dt is not None:
+            if parsed_dt.tzinfo is None:
+                parsed_dt = parsed_dt.replace(tzinfo=dt_timezone.utc)
+            client_dt = parsed_dt
+
+    existing_progress = ReadingProgress.objects.filter(user=user, ebook=ebook).first()
+    if existing_progress and client_dt is not None and existing_progress.updated_at > client_dt:
+        return {
+            "success": True,
+            "message": "Server progress is newer; stale offline update ignored.",
+            "data": {
+                "ebook_id": str(ebook.id),
+                "last_read_page": existing_progress.last_read_page,
+                "total_pages": existing_progress.total_pages,
+                "scroll_offset_ratio": float(existing_progress.scroll_offset_ratio),
+                "reading_percentage": float(existing_progress.reading_percentage),
+                "last_device_name": existing_progress.last_device_name,
+                "last_synced_at": existing_progress.updated_at.isoformat(),
+                "stale_ignored": True,
+            }
+        }
+
     progress, created = ReadingProgress.objects.update_or_create(
         user=user,
         ebook=ebook,
@@ -1544,7 +1573,8 @@ def save_reading_progress_endpoint(request, ebook_id: str, payload: ReadingProgr
             "scroll_offset_ratio": float(progress.scroll_offset_ratio),
             "reading_percentage": float(progress.reading_percentage),
             "last_device_name": progress.last_device_name,
-            "last_synced_at": progress.updated_at.isoformat()
+            "last_synced_at": progress.updated_at.isoformat(),
+            "stale_ignored": False,
         }
     }
 

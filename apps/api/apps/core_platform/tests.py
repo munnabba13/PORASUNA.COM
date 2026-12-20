@@ -880,6 +880,510 @@ class StudentTestimonialsTestCase(TestCase):
         self.assertFalse(StudentTestimonial.objects.filter(id=created_id).exists())
 
 
+class MobileCorsHeadersTestCase(TestCase):
+    """Phase 1 Mobile Readiness: Verify CORS allows X-Device-Name alongside X-Device-Fingerprint."""
+
+    def test_cors_preflight_allows_device_name_header(self):
+        res = self.client.options(
+            "/api/v1/auth/login",
+            HTTP_ORIGIN="http://localhost:3000",
+        )
+        self.assertEqual(res.status_code, 200)
+        allow_headers = res.headers.get("Access-Control-Allow-Headers", "")
+        self.assertIn("X-Device-Fingerprint", allow_headers)
+        self.assertIn("X-Device-Name", allow_headers)
+        self.assertIn("Idempotency-Key", allow_headers)
+
+
+class Phase6PushAndNotificationsTestCase(TestCase):
+    """Phase 6: PushDeviceToken lifecycle, Outbox -> UserNotification inbox, and swap/logout deactivation."""
+
+    def setUp(self):
+        from apps.users_auth.models import User, UserDevice
+        from apps.core_platform.tokens import sign_payload
+
+        self.client = Client()
+        self.user = User.objects.create_user(
+            email="phase6_notif@porasuna.com",
+            password="StrongPassword123!",
+            first_name="Nabila",
+            last_name="Rahman",
+            email_verified=True,
+        )
+        self.fp1 = "a" * 64
+        self.fp2 = "b" * 64
+        self.fp3 = "c" * 64
+        self.access_token = sign_payload(
+            {"sub": str(self.user.id), "user_id": str(self.user.id)},
+            token_type="ACCESS",
+        )
+        # Pre-seed 1 active device to inspect swap later too
+        self.dev1 = UserDevice.objects.create(
+            user=self.user,
+            device_fingerprint=self.fp1,
+            device_name="Android Pixel",
+            device_type="ANDROID",
+            user_agent="PorasunaMobile/1.0",
+            ip_address="127.0.0.1",
+            slot_number=1,
+            is_active=True,
+        )
+
+    def test_push_token_registration_outbox_notifications_and_deactivation(self):
+        from apps.core_platform.models import PushDeviceToken, UserNotification
+        from apps.core_platform.outbox import process_single_outbox_event
+
+        # 1. Sentinel fingerprint blocked
+        bad_res = self.client.post(
+            "/api/v1/notifications/push-tokens",
+            data=json.dumps({"fcm_token": "fcm_valid_token_123456", "platform": "ANDROID"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+            HTTP_X_DEVICE_FINGERPRINT="fp_default_fallback_hash",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertEqual(bad_res.json()["error"]["code"], "DEVICE_FINGERPRINT_REQUIRED")
+
+        # 2. Register push token for device 1
+        reg_res = self.client.post(
+            "/api/v1/notifications/push-tokens",
+            data=json.dumps({
+                "fcm_token": "fcm_android_token_abcdefghij",
+                "platform": "ANDROID",
+                "device_name": "Pixel 8",
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+            HTTP_X_DEVICE_FINGERPRINT=self.fp1,
+        )
+        self.assertEqual(reg_res.status_code, 200)
+        self.assertTrue(reg_res.json()["data"]["is_active"])
+        self.assertTrue(
+            PushDeviceToken.objects.filter(
+                user=self.user, device_fingerprint=self.fp1, is_active=True
+            ).exists()
+        )
+
+        # 3. Publish & process ORDER_PURCHASE_COMPLETED + USER_DEVICE_SWAPPED outbox events
+        order_evt = publish_outbox_event(
+            "ORDER_PURCHASE_COMPLETED",
+            {
+                "order_id": str(uuid.uuid4()),
+                "order_number": "ORD-P6-101",
+                "user_id": str(self.user.id),
+                "payable_amount": "240.00",
+                "books_unlocked": [{"ebook_id": "e1"}],
+            },
+        )
+        self.assertTrue(process_single_outbox_event(order_evt))
+        # Re-processing same event must remain idempotent
+        self.assertTrue(process_single_outbox_event(order_evt))
+
+        swap_evt = publish_outbox_event(
+            "USER_DEVICE_SWAPPED",
+            {
+                "user_id": str(self.user.id),
+                "new_device_name": "Galaxy S24",
+            },
+        )
+        self.assertTrue(process_single_outbox_event(swap_evt))
+
+        # 4. Notifications inbox returns both items with unread_count=2
+        list_res = self.client.get(
+            "/api/v1/notifications",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+        )
+        self.assertEqual(list_res.status_code, 200)
+        data = list_res.json()["data"]
+        self.assertEqual(data["unread_count"], 2)
+        self.assertEqual(len(data["items"]), 2)
+        first_id = data["items"][0]["id"]
+
+        # 5. Mark single read -> unread_count becomes 1
+        read_one = self.client.post(
+            f"/api/v1/notifications/{first_id}/read",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+        )
+        self.assertEqual(read_one.status_code, 200)
+        self.assertTrue(read_one.json()["data"]["is_read"])
+
+        unread_check = self.client.get(
+            "/api/v1/notifications?unread_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+        )
+        self.assertEqual(unread_check.json()["data"]["unread_count"], 1)
+        self.assertEqual(len(unread_check.json()["data"]["items"]), 1)
+
+        # 6. Mark all read -> unread_count=0
+        read_all = self.client.post(
+            "/api/v1/notifications/read-all",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+        )
+        self.assertEqual(read_all.status_code, 200)
+        self.assertEqual(read_all.json()["data"]["unread_count"], 0)
+        self.assertEqual(UserNotification.objects.filter(user=self.user, is_read=False).count(), 0)
+
+        # 7. Deactivate push token for fp1 via DELETE /notifications/push-tokens
+        del_res = self.client.delete(
+            "/api/v1/notifications/push-tokens",
+            HTTP_AUTHORIZATION=f"Bearer {self.access_token}",
+            HTTP_X_DEVICE_FINGERPRINT=self.fp1,
+        )
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(del_res.json()["data"]["deactivated"], 1)
+        self.assertFalse(
+            PushDeviceToken.objects.filter(
+                user=self.user, device_fingerprint=self.fp1, is_active=True
+            ).exists()
+        )
+
+    def test_device_swap_and_logout_automatically_deactivate_push_tokens(self):
+        from apps.core_platform.models import PushDeviceToken, TransactionalOutboxEvent
+        from apps.users_auth.models import UserDevice
+
+        # Log in with Device 1 (Android) & register push token
+        r1 = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase6_notif@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": self.fp1,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="Android Slot 1",
+        )
+        self.assertEqual(r1.status_code, 200)
+        tok1 = r1.json()["data"]["access_token"]
+        dev1_id = r1.json()["data"]["device_id"]
+        self.client.post(
+            "/api/v1/notifications/push-tokens",
+            data=json.dumps({"fcm_token": "fcm_slot1_token_12345678", "platform": "ANDROID"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {tok1}",
+            HTTP_X_DEVICE_FINGERPRINT=self.fp1,
+        )
+
+        # Log in with Device 2 (iOS) & register push token
+        r2 = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase6_notif@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": self.fp2,
+                "device_type": "IOS",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="iOS Slot 2",
+        )
+        self.assertEqual(r2.status_code, 200)
+        tok2 = r2.json()["data"]["access_token"]
+        rt2 = r2.json()["data"]["refresh_token"]
+        self.client.post(
+            "/api/v1/notifications/push-tokens",
+            data=json.dumps({"fcm_token": "fcm_slot2_token_12345678", "platform": "IOS"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {tok2}",
+            HTTP_X_DEVICE_FINGERPRINT=self.fp2,
+        )
+
+        # Login with Device 3 triggers 409; swapping out Device 1 deactivates slot 1's push token
+        r3 = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase6_notif@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": self.fp3,
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="Android Slot 3",
+        )
+        self.assertEqual(r3.status_code, 409)
+        pending = r3.json()["error"]["details"]["pending_login_token"]
+
+        swap = self.client.post(
+            "/api/v1/auth/device-challenge/swap",
+            data=json.dumps({
+                "pending_login_token": pending,
+                "device_id_to_replace": dev1_id,
+                "device_fingerprint": self.fp3,
+                "device_name": "Android Slot 3",
+                "device_type": "ANDROID",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(swap.status_code, 200)
+        self.assertFalse(
+            PushDeviceToken.objects.filter(
+                user=self.user, device_fingerprint=self.fp1, is_active=True
+            ).exists()
+        )
+        self.assertTrue(
+            TransactionalOutboxEvent.objects.filter(
+                event_type="USER_DEVICE_SWAPPED",
+            ).exists()
+        )
+        self.assertTrue(
+            PushDeviceToken.objects.filter(
+                user=self.user, device_fingerprint=self.fp2, is_active=True
+            ).exists()
+        )
+
+        # Logging out Device 2 deactivates fp2's push token cleanly
+        out = self.client.post(
+            "/api/v1/auth/logout",
+            data=json.dumps({"refresh_token": rt2}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {tok2}",
+        )
+        self.assertEqual(out.status_code, 200)
+        self.assertFalse(
+            PushDeviceToken.objects.filter(
+                user=self.user, device_fingerprint=self.fp2, is_active=True
+            ).exists()
+        )
+
+
+class AppDistributionTestCase(TestCase):
+    """Comprehensive security, validation, release-switch & download tests for APK + PWA distribution."""
+
+    def setUp(self):
+        import tempfile
+        from django.test import override_settings
+        from apps.users_auth.models import Role, User, UserRole
+
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self._override = override_settings(APP_RELEASES_STORAGE_PATH=self.tmpdir.name)
+        self._override.enable()
+        self.client = Client()
+
+        admin_role, _ = Role.objects.get_or_create(
+            id="SUPER_ADMIN", defaults={"name": "Super Admin", "is_system_role": True}
+        )
+        self.admin = User.objects.create_user(
+            email="apk_admin@porasuna.com",
+            first_name="Apk",
+            last_name="Admin",
+            password="StrongPassword123!",
+            is_staff=True,
+            is_superuser=True,
+        )
+        UserRole.objects.create(user=self.admin, role=admin_role)
+
+        self.student = User.objects.create_user(
+            email="apk_student@porasuna.com",
+            first_name="Apk",
+            last_name="Student",
+            password="StrongPassword123!",
+        )
+
+        self.admin_token = self._login("apk_admin@porasuna.com", "1" * 64)
+        self.student_token = self._login("apk_student@porasuna.com", "2" * 64)
+
+    def tearDown(self):
+        self._override.disable()
+        self.tmpdir.cleanup()
+
+    def _login(self, email: str, fp: str) -> str:
+        res = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": email,
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp,
+                "device_type": "WEB",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["data"]["access_token"]
+
+    @staticmethod
+    def _make_zip_bytes(entries: dict[str, bytes]) -> bytes:
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, content in entries.items():
+                zf.writestr(name, content)
+        return buf.getvalue()
+
+    def test_upload_validation_rbac_lifecycle_range_download_and_events(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.core_platform.models import AppDownloadEvent, AppRelease
+
+        # 1. Public discovery works without auth
+        pub0 = self.client.get("/api/v1/public/app-distribution")
+        self.assertEqual(pub0.status_code, 200)
+        self.assertIsNone(pub0.json()["data"]["android_release"])
+        self.assertTrue(pub0.json()["data"]["pwa_config"]["enabled"])
+
+        # 2. Unauthorized & non-admin upload rejected
+        valid_apk_v1 = self._make_zip_bytes({
+            "AndroidManifest.xml": b"\x03\x00\x08\x00manifest",
+            "classes.dex": b"dex\n035\x00dummycode" * 40,
+        })
+        unauth = self.client.post(
+            "/api/v1/admin/app-releases",
+            data={
+                "file": SimpleUploadedFile("p.apk", valid_apk_v1, content_type="application/vnd.android.package-archive"),
+                "version_name": "1.0.0",
+                "version_code": "1",
+            },
+        )
+        self.assertEqual(unauth.status_code, 401)
+
+        non_admin = self.client.post(
+            "/api/v1/admin/app-releases",
+            data={
+                "file": SimpleUploadedFile("p.apk", valid_apk_v1, content_type="application/vnd.android.package-archive"),
+                "version_name": "1.0.0",
+                "version_code": "1",
+            },
+            HTTP_AUTHORIZATION=f"Bearer {self.student_token}",
+        )
+        self.assertEqual(non_admin.status_code, 403)
+
+        # 3. Spoofed / dangerous uploads rejected
+        bad_cases = [
+            ("malware.exe", valid_apk_v1, "application/octet-stream", "INVALID_APK_EXTENSION"),
+            ("fake.apk", b"%PDF-1.4 fake pdf content", "application/vnd.android.package-archive", "INVALID_APK_SIGNATURE"),
+            ("nomanifest.apk", self._make_zip_bytes({"classes.dex": b"dex"}), "application/zip", "MISSING_ANDROID_MANIFEST"),
+            ("nocode.apk", self._make_zip_bytes({"AndroidManifest.xml": b"xml"}), "application/zip", "INVALID_APK_PAYLOAD"),
+            ("traversal.apk", self._make_zip_bytes({"../evil.sh": b"rm", "AndroidManifest.xml": b"xml", "classes.dex": b"dex"}), "application/zip", "UNSAFE_APK_ENTRY"),
+        ]
+        for fname, content, mime, expected_code in bad_cases:
+            bad = self.client.post(
+                "/api/v1/admin/app-releases",
+                data={
+                    "file": SimpleUploadedFile(fname, content, content_type=mime),
+                    "version_name": "1.0.0",
+                    "version_code": "1",
+                },
+                HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+            )
+            self.assertEqual(bad.status_code, 400, f"Expected 400 for {fname}: {bad.content}")
+            self.assertEqual(bad.json()["error"]["code"], expected_code)
+
+        # 4. Upload valid v1.0.0 active
+        up1 = self.client.post(
+            "/api/v1/admin/app-releases",
+            data={
+                "file": SimpleUploadedFile("porasuna-1.0.0.apk", valid_apk_v1, content_type="application/vnd.android.package-archive"),
+                "version_name": "1.0.0",
+                "version_code": "1",
+                "release_notes": "প্রথম রিলিজ",
+                "activate_now": "true",
+            },
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(up1.status_code, 200, up1.content)
+        rel1_id = up1.json()["data"]["release"]["id"]
+        rel1_sha = up1.json()["data"]["release"]["sha256_checksum"]
+        self.assertEqual(len(rel1_sha), 64)
+
+        # 5. Download endpoint serves exact APK bytes, MIME type & security headers
+        dl = self.client.get("/api/v1/public/app-distribution/android/download")
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl["Content-Type"], "application/vnd.android.package-archive")
+        self.assertEqual(dl["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(dl["X-SHA256-Checksum"], rel1_sha)
+        self.assertIn('filename="porasuna-v1.0.0.apk"', dl["Content-Disposition"])
+        body_bytes = b"".join(dl.streaming_content)
+        self.assertEqual(body_bytes, valid_apk_v1)
+
+        # Range download returns 206 partial bytes
+        rng = self.client.get(
+            "/api/v1/public/app-distribution/android/download",
+            HTTP_RANGE="bytes=0-15",
+        )
+        self.assertEqual(rng.status_code, 206)
+        self.assertEqual(len(b"".join(rng.streaming_content)), 16)
+        self.assertEqual(AppRelease.objects.get(id=rel1_id).download_count, 2)
+
+        # 6. Upload v1.1.0 auto-deactivates v1.0.0 (single active invariant)
+        valid_apk_v2 = self._make_zip_bytes({
+            "AndroidManifest.xml": b"\x03\x00\x08\x00manifest_v2",
+            "lib/arm64-v8a/libapp.so": b"ELF_DUMMY",
+        })
+        up2 = self.client.post(
+            "/api/v1/admin/app-releases",
+            data={
+                "file": SimpleUploadedFile("porasuna-1.1.0.apk", valid_apk_v2, content_type="application/vnd.android.package-archive"),
+                "version_name": "1.1.0",
+                "version_code": "2",
+                "activate_now": "true",
+            },
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(up2.status_code, 200, up2.content)
+        rel2_id = up2.json()["data"]["release"]["id"]
+        self.assertFalse(AppRelease.objects.get(id=rel1_id).is_active)
+        self.assertTrue(AppRelease.objects.get(id=rel2_id).is_active)
+
+        # Deleting active release blocked
+        del_active = self.client.delete(
+            f"/api/v1/admin/app-releases/{rel2_id}",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(del_active.status_code, 400)
+
+        # Restore v1.0.0 and delete inactive v1.1.0
+        restore = self.client.post(
+            f"/api/v1/admin/app-releases/{rel1_id}/activate",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(restore.status_code, 200)
+        self.assertTrue(AppRelease.objects.get(id=rel1_id).is_active)
+        self.assertFalse(AppRelease.objects.get(id=rel2_id).is_active)
+
+        del_old = self.client.delete(
+            f"/api/v1/admin/app-releases/{rel2_id}",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(del_old.status_code, 200)
+        self.assertFalse(AppRelease.objects.filter(id=rel2_id).exists())
+
+        # 7. Public event allowlist & spoofing block
+        spoof = self.client.post(
+            "/api/v1/public/app-distribution/events",
+            data=json.dumps({"event_type": "APK_DOWNLOAD_STARTED"}),
+            content_type="application/json",
+        )
+        self.assertEqual(spoof.status_code, 400)
+
+        ok_ev = self.client.post(
+            "/api/v1/public/app-distribution/events",
+            data=json.dumps({"event_type": "PWA_GUIDE_VIEW", "platform": "IOS"}),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_ev.status_code, 200)
+        self.assertTrue(AppDownloadEvent.objects.filter(event_type="PWA_GUIDE_VIEW", platform="IOS").exists())
+
+        # 8. Admin PWA config validation & save
+        bad_color = self.client.put(
+            "/api/v1/admin/pwa-config",
+            data=json.dumps({"theme_color": "not-a-hex"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(bad_color.status_code, 400)
+
+        ok_cfg = self.client.put(
+            "/api/v1/admin/pwa-config",
+            data=json.dumps({"theme_color": "#0B836C", "show_ios_guide": True}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+        )
+        self.assertEqual(ok_cfg.status_code, 200)
+        self.assertEqual(ok_cfg.json()["data"]["pwa_config"]["theme_color"], "#0B836C")
+
+
+
+
+
 
 
 

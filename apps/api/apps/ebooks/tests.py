@@ -1410,6 +1410,54 @@ class PhaseCSecurityHardeningEbooksTests(TestCase):
         self.assertEqual(del_resp.status_code, 409)
         self.assertTrue(EBook.objects.filter(id=self.pub_book.id).exists())
 
+    def test_offline_progress_monotonic_timestamp_conflict_guard(self):
+        BookEntitlement.objects.create(
+            user=self.admin,
+            ebook=self.pub_book,
+            status="ACTIVE",
+        )
+        self.client.force_login(self.admin)
+        fresh = self.client.post(
+            f"/api/v1/ebooks/{self.pub_book.id}/progress",
+            data={"last_read_page": 120, "total_pages": 250},
+            content_type="application/json",
+        )
+        self.assertEqual(fresh.status_code, 200)
+        self.assertFalse(fresh.json()["data"]["stale_ignored"])
+
+        # Stale offline event from 1 hour earlier tries to overwrite with page 15 -> ignored!
+        stale_ts = (timezone.now() - timedelta(hours=1)).isoformat()
+        stale_res = self.client.post(
+            f"/api/v1/ebooks/{self.pub_book.id}/progress",
+            data={
+                "last_read_page": 15,
+                "total_pages": 250,
+                "client_timestamp": stale_ts,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(stale_res.status_code, 200)
+        stale_data = stale_res.json()["data"]
+        self.assertTrue(stale_data["stale_ignored"])
+        self.assertEqual(stale_data["last_read_page"], 120)
+
+        # Newer offline event from 1 hour ahead updates cleanly!
+        future_ts = (timezone.now() + timedelta(hours=1)).isoformat()
+        newer_res = self.client.post(
+            f"/api/v1/ebooks/{self.pub_book.id}/progress",
+            data={
+                "last_read_page": 185,
+                "total_pages": 250,
+                "client_timestamp": future_ts,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(newer_res.status_code, 200)
+        newer_data = newer_res.json()["data"]
+        self.assertFalse(newer_data["stale_ignored"])
+        self.assertEqual(newer_data["last_read_page"], 185)
+
+
 
 
 

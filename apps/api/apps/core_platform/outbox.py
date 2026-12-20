@@ -40,7 +40,11 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
 
     try:
         if event.event_type == "ORDER_PURCHASE_COMPLETED":
+            from apps.core_platform.notifications import dispatch_push_and_record_notification
+
+            order_id = payload.get("order_id", "")
             order_number = payload.get("order_number", "")
+            user_id = payload.get("user_id")
             user_phone = payload.get("user_phone")
             payable_amount = payload.get("payable_amount", "0.00")
             books_unlocked = payload.get("books_unlocked", [])
@@ -59,13 +63,33 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
                 except Exception as sms_err:
                     logger.warning(f"Outbox SMS delivery failed for {order_number}: {sms_err}")
 
+            # 2. Record UserNotification & dispatch FCM push (if configured)
+            try:
+                dispatch_push_and_record_notification(
+                    user_id=user_id,
+                    category="ORDER",
+                    title=f"অর্ডার সম্পন্ন ({order_number})",
+                    body=f"৳{payable_amount} পেমেন্ট সফল হয়েছে এবং {books_count}টি ই-বুক আপনার লাইব্রেরিতে আনলক হয়েছে।",
+                    deep_link=f"/orders/{order_id}" if order_id else "/library",
+                    outbox_event_id=event.id,
+                    metadata={
+                        "order_id": str(order_id),
+                        "order_number": str(order_number),
+                        "payable_amount": str(payable_amount),
+                    },
+                )
+            except Exception as push_err:
+                logger.warning(f"Outbox purchase notification failed for {order_number}: {push_err}")
+
         elif event.event_type == "ORDER_REFUND_COMPLETED":
             from apps.commerce.models import Order
+            from apps.core_platform.notifications import dispatch_push_and_record_notification
             from apps.users_auth.email import send_refund_confirmation_email
             from apps.users_auth.sms import get_sms_provider
 
             order_id = payload.get("order_id", "")
             order_number = payload.get("order_number", "")
+            user_id = payload.get("user_id")
             user_email = (payload.get("user_email") or "").strip()
             user_phone = (payload.get("user_phone") or "").strip()
             amount = str(payload.get("amount", "0.00"))
@@ -73,11 +97,12 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
             gateway_refund_id = str(payload.get("gateway_refund_id", ""))
             is_partial = bool(payload.get("is_partial", False))
 
-            if order_id and (not order_number or (not user_email and not user_phone)):
+            if order_id and (not order_number or not user_id or (not user_email and not user_phone)):
                 ord_obj = Order.objects.select_related("user").filter(id=order_id).first()
                 if ord_obj:
                     order_number = order_number or ord_obj.order_number
                     if ord_obj.user:
+                        user_id = user_id or str(ord_obj.user.id)
                         user_email = user_email or (ord_obj.user.email or "")
                         user_phone = user_phone or (ord_obj.user.phone or "")
 
@@ -107,6 +132,18 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
                     dispatched_channel = True
                 except Exception as sms_err:
                     channel_errors.append(str(sms_err))
+            try:
+                dispatch_push_and_record_notification(
+                    user_id=user_id,
+                    category="REFUND",
+                    title=f"রিফান্ড সম্পন্ন ({order_number or order_id})",
+                    body=f"অর্ডার {order_number or order_id}-এর ৳{amount} রিফান্ড প্রক্রিয়া সম্পন্ন হয়েছে।",
+                    deep_link=f"/orders/{order_id}" if order_id else "/orders",
+                    outbox_event_id=event.id,
+                    metadata={"order_id": str(order_id), "amount": amount},
+                )
+            except Exception as push_err:
+                logger.warning(f"Outbox refund notification failed: {push_err}")
             if not dispatched_channel and channel_errors:
                 raise RuntimeError("; ".join(channel_errors))
             logger.info(f"[OUTBOX] Refund notification processed for order {order_number or order_id}: BDT {amount}")
@@ -122,6 +159,9 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
                 dispatch_ga4_purchase(ord_obj)
 
         elif event.event_type == "USER_DEVICE_SWAPPED":
+            from apps.core_platform.notifications import dispatch_push_and_record_notification
+
+            user_id = payload.get("user_id")
             user_phone = payload.get("user_phone")
             new_device = payload.get("new_device_name", "Unknown Device")
             if user_phone:
@@ -132,6 +172,18 @@ def process_single_outbox_event(event: TransactionalOutboxEvent) -> bool:
                     provider.send_sms(user_phone, msg)
                 except Exception as sms_err:
                     logger.warning(f"Outbox device-swap SMS failed: {sms_err}")
+            try:
+                dispatch_push_and_record_notification(
+                    user_id=user_id,
+                    category="SECURITY",
+                    title="নতুন ডিভাইস সংযুক্ত হয়েছে",
+                    body=f"আপনার অ্যাকাউন্টে নতুন ডিভাইস ({new_device}) সক্রিয় করা হয়েছে। আপনি না হলে ডিভাইসটি রিমুভ করুন।",
+                    deep_link="/devices",
+                    outbox_event_id=event.id,
+                    metadata={"new_device_name": str(new_device)},
+                )
+            except Exception as push_err:
+                logger.warning(f"Outbox device-swap notification failed: {push_err}")
 
         elif event.event_type == "SMS_OTP_REQUESTED":
             user_phone = payload.get("user_phone")

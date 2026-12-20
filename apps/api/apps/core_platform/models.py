@@ -8,6 +8,7 @@ Reconciled with PRD v2.0.0, Database Specification v2.0.0, and Architecture v4.0
 import uuid
 from typing import Any, Dict
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
 
 
@@ -155,4 +156,264 @@ class StudentTestimonial(models.Model):
         return f"{self.student_name} ({self.rating}★, {self.status})"
 
 
-__all__ = ["TransactionalOutboxEvent", "AuditLog", "PlatformSetting", "StudentTestimonial"]
+class PushDeviceToken(models.Model):
+    """
+    Registered mobile/web push token bound to a specific UserDevice fingerprint.
+    Automatically deactivated when the underlying device slot is swapped,
+    disconnected, or logged out.
+    """
+    PLATFORM_CHOICES = (
+        ("ANDROID", "Android (FCM)"),
+        ("IOS", "iOS (APNs/FCM)"),
+        ("WEB", "Web Push"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_device_tokens",
+    )
+    device_fingerprint = models.CharField(max_length=64, db_index=True)
+    device_name = models.CharField(max_length=128, blank=True, default="")
+    platform = models.CharField(max_length=16, choices=PLATFORM_CHOICES, default="ANDROID")
+    fcm_token = models.CharField(max_length=512, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "push_device_tokens"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "device_fingerprint"],
+                name="uniq_push_token_user_device",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "is_active"], name="idx_push_token_user_active"),
+        ]
+
+    def __str__(self):
+        return f"PushToken({self.platform}, user={self.user_id}, active={self.is_active})"
+
+
+class UserNotification(models.Model):
+    """
+    Persistent notification inbox entries created idempotently from TransactionalOutboxEvent
+    dispatches (`ORDER_PURCHASE_COMPLETED`, `ORDER_REFUND_COMPLETED`, `USER_DEVICE_SWAPPED`).
+    """
+    CATEGORY_CHOICES = (
+        ("ORDER", "Order"),
+        ("REFUND", "Refund"),
+        ("SECURITY", "Security"),
+        ("ANNOUNCEMENT", "Announcement"),
+        ("SYSTEM", "System"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    category = models.CharField(max_length=32, choices=CATEGORY_CHOICES, default="SYSTEM", db_index=True)
+    title = models.CharField(max_length=200)
+    body = models.TextField(blank=True, default="")
+    deep_link = models.CharField(max_length=300, blank=True, default="")
+    outbox_event_id = models.UUIDField(null=True, blank=True, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    is_read = models.BooleanField(default=False, db_index=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "user_notifications"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "outbox_event_id"],
+                condition=Q(outbox_event_id__isnull=False),
+                name="uniq_user_outbox_notif",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "is_read", "-created_at"], name="idx_user_notif_unread"),
+        ]
+
+    def __str__(self):
+        return f"Notification({self.category}, user={self.user_id}, read={self.is_read})"
+
+
+class AppRelease(models.Model):
+    """
+    Versioned direct-download application package metadata stored privately
+    outside public web roots. A partial unique constraint enforces at most one
+    active public release per platform.
+    """
+    PLATFORM_CHOICES = (
+        ("ANDROID", "Android APK"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    platform = models.CharField(max_length=16, choices=PLATFORM_CHOICES, default="ANDROID", db_index=True)
+    version_name = models.CharField(max_length=32)
+    version_code = models.PositiveIntegerField(default=1)
+    storage_path = models.CharField(max_length=500)
+    original_filename = models.CharField(max_length=255, blank=True, default="")
+    file_size_bytes = models.BigIntegerField(default=0)
+    sha256_checksum = models.CharField(max_length=64, db_index=True)
+    mime_type = models.CharField(max_length=100, default="application/vnd.android.package-archive")
+    min_android_version = models.CharField(max_length=32, default="Android 6.0+")
+    release_notes = models.TextField(blank=True, default="")
+    release_notes_en = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=False, db_index=True)
+    is_archived = models.BooleanField(default=False, db_index=True)
+    download_count = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="uploaded_app_releases",
+    )
+    released_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "app_releases"
+        ordering = ["-is_active", "-version_code", "-created_at"]
+        verbose_name = "অ্যাপ রিলিজ (App Release)"
+        verbose_name_plural = "অ্যাপ রিলিজসমূহ (App Releases)"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["platform"],
+                condition=Q(is_active=True),
+                name="uniq_active_app_release_per_platform",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["platform", "is_active", "-version_code"], name="idx_app_rel_active"),
+        ]
+
+    def __str__(self):
+        state = "ACTIVE" if self.is_active else ("ARCHIVED" if self.is_archived else "INACTIVE")
+        return f"AppRelease({self.platform} v{self.version_name} [{state}])"
+
+
+class AppDownloadEvent(models.Model):
+    """
+    Privacy-minimal telemetry for direct APK downloads and iOS PWA install
+    guidance interactions. Deliberately avoids storing user PII or raw IPs.
+    """
+    EVENT_TYPES = (
+        ("APK_DOWNLOAD_STARTED", "APK Download Started"),
+        ("APK_DOWNLOAD_ERROR", "APK Download Error"),
+        ("PWA_GUIDE_VIEW", "PWA Guide View"),
+        ("PWA_INSTALL_CLICK", "PWA Install Click"),
+        ("PWA_STANDALONE_LAUNCH", "PWA Standalone Launch"),
+    )
+    PLATFORM_CHOICES = (
+        ("ANDROID", "Android"),
+        ("IOS", "iOS"),
+        ("DESKTOP", "Desktop"),
+        ("OTHER", "Other"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    release = models.ForeignKey(
+        AppRelease,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="download_events",
+    )
+    event_type = models.CharField(max_length=32, choices=EVENT_TYPES, db_index=True)
+    platform = models.CharField(max_length=16, choices=PLATFORM_CHOICES, default="OTHER", db_index=True)
+    device_category = models.CharField(max_length=32, blank=True, default="OTHER")
+    browser_family = models.CharField(max_length=32, blank=True, default="other")
+    version_name = models.CharField(max_length=32, blank=True, default="")
+    status_code = models.PositiveSmallIntegerField(null=True, blank=True)
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "app_download_events"
+        ordering = ["-created_at"]
+        verbose_name = "অ্যাপ ডাউনলোড ইভেন্ট (App Download Event)"
+        verbose_name_plural = "অ্যাপ ডাউনলোড ইভেন্টস (App Download Events)"
+        indexes = [
+            models.Index(fields=["event_type", "-created_at"], name="idx_app_dl_event_type"),
+            models.Index(fields=["release", "-created_at"], name="idx_app_dl_release"),
+        ]
+
+    def __str__(self):
+        return f"AppDownloadEvent({self.event_type}, {self.platform}, v={self.version_name or '-'})"
+
+
+class PWAConfiguration(models.Model):
+    """
+    Singleton configuration controlling iOS PWA guidance, Android APK distribution
+    availability, upload limits, and bilingual installation instructions.
+    """
+    id = models.CharField(max_length=32, primary_key=True, default="default")
+    enabled = models.BooleanField(default=True)
+    apk_distribution_enabled = models.BooleanField(default=True)
+    show_ios_guide = models.BooleanField(default=True)
+    install_prompt_banner_enabled = models.BooleanField(default=False)
+    app_name = models.CharField(max_length=120, default="পড়াশুনা.com")
+    app_name_en = models.CharField(max_length=120, default="PORASUNA.com")
+    short_name = models.CharField(max_length=60, default="পড়াশুনা.com")
+    description = models.TextField(default="বাংলাদেশের সেরা ডিজিটাল ই-বুক মার্কেটপ্লেস ও স্মার্ট রিডার।")
+    description_en = models.TextField(default="Bangladesh's premier digital e-book marketplace and protected reader.")
+    theme_color = models.CharField(max_length=16, default="#075E59")
+    background_color = models.CharField(max_length=16, default="#FFFFFF")
+    display_mode = models.CharField(max_length=24, default="standalone")
+    max_apk_upload_mb = models.PositiveIntegerField(default=200)
+    android_install_notes = models.TextField(
+        blank=True,
+        default="APK ডাউনলোড শেষে ফাইলটি খুলুন। ব্রাউজার অনুমতি চাইলে 'Allow from this source' চালু করে Install ট্যাপ করুন।",
+    )
+    android_install_notes_en = models.TextField(
+        blank=True,
+        default="Open the downloaded APK file. If prompted by Android, enable 'Allow from this source' for your browser and tap Install.",
+    )
+    ios_install_notes = models.TextField(
+        blank=True,
+        default="iPhone বা iPad-এ Safari ব্রাউজার দিয়ে খুলে Share বাটনে ট্যাপ করুন এবং 'Add to Home Screen' বেছে নিন।",
+    )
+    ios_install_notes_en = models.TextField(
+        blank=True,
+        default="Open Porasuna in Safari on iPhone or iPad, tap the Share icon, then choose 'Add to Home Screen'.",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_pwa_configs",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "pwa_configurations"
+        verbose_name = "PWA কনফিগারেশন (PWA Configuration)"
+        verbose_name_plural = "PWA কনফিগারেশন (PWA Configurations)"
+
+    def __str__(self):
+        return f"PWAConfiguration(enabled={self.enabled}, apk={self.apk_distribution_enabled})"
+
+
+__all__ = [
+    "TransactionalOutboxEvent",
+    "AuditLog",
+    "PlatformSetting",
+    "StudentTestimonial",
+    "PushDeviceToken",
+    "UserNotification",
+    "AppRelease",
+    "AppDownloadEvent",
+    "PWAConfiguration",
+]

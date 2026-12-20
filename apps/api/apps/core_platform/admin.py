@@ -1,6 +1,14 @@
 # -*- coding: utf-8 -*-
 from django.contrib import admin
-from .models import AuditLog, PlatformSetting, TransactionalOutboxEvent, StudentTestimonial
+from .models import (
+    AuditLog,
+    PlatformSetting,
+    TransactionalOutboxEvent,
+    StudentTestimonial,
+    AppRelease,
+    AppDownloadEvent,
+    PWAConfiguration,
+)
 
 
 @admin.register(AuditLog)
@@ -47,3 +55,25 @@ class StudentTestimonialAdmin(admin.ModelAdmin):
     search_fields = ('student_name', 'student_name_en', 'role_label', 'quote', 'user__email', 'user__phone')
     readonly_fields = ('id', 'created_at', 'updated_at', 'moderated_at')
     ordering = ('display_order', '-is_featured', '-created_at')
+
+
+@admin.register(AppRelease)
+class AppReleaseAdmin(admin.ModelAdmin):
+    list_display = ('platform', 'version_name', 'version_code', 'is_active', 'is_archived', 'download_count', 'released_at')
+    list_filter = ('platform', 'is_active', 'is_archived')
+    search_fields = ('version_name', 'original_filename', 'sha256_checksum')
+    readonly_fields = ('id', 'storage_path', 'sha256_checksum', 'file_size_bytes', 'download_count', 'created_at', 'updated_at')
+
+
+@admin.register(AppDownloadEvent)
+class AppDownloadEventAdmin(admin.ModelAdmin):
+    list_display = ('event_type', 'platform', 'device_category', 'browser_family', 'version_name', 'status_code', 'created_at')
+    list_filter = ('event_type', 'platform', 'device_category')
+    readonly_fields = ('id', 'created_at')
+    ordering = ('-created_at',)
+
+
+@admin.register(PWAConfiguration)
+class PWAConfigurationAdmin(admin.ModelAdmin):
+    list_display = ('id', 'enabled', 'apk_distribution_enabled', 'show_ios_guide', 'max_apk_upload_mb', 'updated_at')
+    readonly_fields = ('updated_at',)

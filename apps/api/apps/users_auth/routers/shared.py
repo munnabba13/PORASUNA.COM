@@ -66,6 +66,13 @@ def get_client_fingerprint(request) -> str:
 
 
 def get_client_device_name(request) -> str:
+    explicit_name = (
+        request.headers.get('X-Device-Name')
+        or request.META.get('HTTP_X_DEVICE_NAME')
+        or ''
+    ).strip()
+    if explicit_name:
+        return explicit_name[:128]
     ua = request.META.get('HTTP_USER_AGENT', 'Browser')
     if 'Mobile' in ua or 'Android' in ua or 'iPhone' in ua:
         return 'Mobile Browser'
@@ -305,6 +312,20 @@ class DeviceSwapSchema(Schema):
     device_id_to_replace: Optional[str] = None
     device_fingerprint: Optional[str] = None
     device_name: Optional[str] = None
+    device_type: Optional[str] = None
+
+
+class UpdateProfileSchema(Schema):
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    curriculum_type: Optional[str] = None
+    grade_level: Optional[str] = None
+
+
+class DeleteAccountSchema(Schema):
+    password: Optional[str] = None
+    confirm_delete: bool = False
+    reason: Optional[str] = ""
 
 
 class RefreshTokenSchema(Schema):
@@ -994,4 +1015,4 @@ def _can_revoke_user_role(ur: UserRole, acting_admin: Optional[User]) -> Optiona
 
 
 
-__all__ = ['AdminAssignUserRoleSchema', 'AdminBulkDeviceActionSchema', 'AdminBulkGroupDeleteSchema', 'AdminBulkOTPActionSchema', 'AdminBulkSessionActionSchema', 'AdminBulkSessionRevokeSchema', 'AdminBulkStaffActionSchema', 'AdminBulkUserActionSchema', 'AdminBulkUserRoleActionSchema', 'AdminClearOTPRateLimitSchema', 'AdminCloneGroupSchema', 'AdminCloneRoleSchema', 'AdminCreateDeviceSchema', 'AdminCreateGroupSchema', 'AdminCreateRoleSchema', 'AdminCreateStaffProfileSchema', 'AdminCreateUserSchema', 'AdminDeviceConflictResolveSchema', 'AdminDeviceResetSchema', 'AdminExecuteResetSchema', 'AdminGroupMembersSchema', 'AdminOTPCleanupSchema', 'AdminOTPSettingsSchema', 'AdminResetPolicySchema', 'AdminRoleMembersSchema', 'AdminSessionCleanupSchema', 'AdminSessionExtendSchema', 'AdminSessionRevokeSchema', 'AdminTestOTPSchema', 'AdminUpdateDeviceSchema', 'AdminUpdateGroupSchema', 'AdminUpdateOTPSchema', 'AdminUpdateRoleSchema', 'AdminUpdateSessionSchema', 'AdminUpdateStaffProfileSchema', 'AdminUpdateUserRoleSchema', 'AdminUpdateUserSchema', 'Any', 'AuthService', 'ChangePasswordSchema', 'Concat', 'DeviceLimitExceededException', 'DeviceService', 'DeviceSwapSchema', 'Dict', 'Field', 'ForbiddenException', 'ForgotPasswordSchema', 'GlobalAuthSetting', 'Group', 'HttpResponse', 'InvalidCredentialsException', 'Iterable', 'JsonResponse', 'List', 'LoginSchema', 'LogoutSchema', 'NotFoundException', 'OTPSendSchema', 'OTPService', 'OTPVerification', 'OTPVerifySchema', 'Optional', 'PasswordResetService', 'Permission', 'PorasunaException', 'RateLimitExceededException', 'RefreshTokenSchema', 'RegisterSchema', 'ResetPasswordSchema', 'Role', 'Router', 'Schema', 'SocialLoginSchema', 'StaffProfile', 'SupportDeviceResetAudit', 'TOTPDisableSchema', 'TOTPVerifyCodeSchema', 'UnauthorizedException', 'Union', 'UpdatePhoneSchema', 'User', 'UserDevice', 'UserRole', 'UserSession', 'VerifyResetOTPSchema', '_CAPABILITY_CATALOG', '_CORE_PROTECTED_ROLES', '_CUSTOMER_ROLES', '_DEFAULT_ROLE_CAPABILITIES', '_PRIVILEGED_ADMIN_ROLES', '_STAFF_PANEL_ROLES', '_SUPERADMIN_ROLES', '_can_revoke_user_role', '_classify_otp_status', '_enforce_csrf_if_mutating', '_ensure_role_mutation_authorized', '_ensure_system_role_edit_authorized', '_execute_audited_device_reset', '_get_max_devices_per_user', '_get_role_capabilities_map', '_log_reset_audit', '_log_session_audit', '_normalize_ip_address', '_parse_optional_json', '_parse_session_uuid', '_parse_valid_uuids', '_resolve_role_capabilities', '_revoke_user_sessions_and_tokens', '_save_role_capabilities', '_sync_user_flags_from_roles', 'build_error_envelope', 'build_success_envelope', 'bump_user_token_version', 'cache', 'check_admin_permission', 'check_capability', 'csv', 'datetime', 'dj_timezone', 'get_auth_user', 'get_client_device_name', 'get_client_fingerprint', 'get_client_ip', 'get_optional_auth_user', 'get_user_capabilities', 'get_user_token_version', 'hashlib', 'io', 'json', 'make_password', 'models', 'os', 'sign_payload', 'time', 'timedelta', 'timezone', 'transaction', 'uuid', 'validate_registration_email', 'validate_registration_password', 'verify_token']
+__all__ = ['AdminAssignUserRoleSchema', 'AdminBulkDeviceActionSchema', 'AdminBulkGroupDeleteSchema', 'AdminBulkOTPActionSchema', 'AdminBulkSessionActionSchema', 'AdminBulkSessionRevokeSchema', 'AdminBulkStaffActionSchema', 'AdminBulkUserActionSchema', 'AdminBulkUserRoleActionSchema', 'AdminClearOTPRateLimitSchema', 'AdminCloneGroupSchema', 'AdminCloneRoleSchema', 'AdminCreateDeviceSchema', 'AdminCreateGroupSchema', 'AdminCreateRoleSchema', 'AdminCreateStaffProfileSchema', 'AdminCreateUserSchema', 'AdminDeviceConflictResolveSchema', 'AdminDeviceResetSchema', 'AdminExecuteResetSchema', 'AdminGroupMembersSchema', 'AdminOTPCleanupSchema', 'AdminOTPSettingsSchema', 'AdminResetPolicySchema', 'AdminRoleMembersSchema', 'AdminSessionCleanupSchema', 'AdminSessionExtendSchema', 'AdminSessionRevokeSchema', 'AdminTestOTPSchema', 'AdminUpdateDeviceSchema', 'AdminUpdateGroupSchema', 'AdminUpdateOTPSchema', 'AdminUpdateRoleSchema', 'AdminUpdateSessionSchema', 'AdminUpdateStaffProfileSchema', 'AdminUpdateUserRoleSchema', 'AdminUpdateUserSchema', 'Any', 'AuthService', 'ChangePasswordSchema', 'Concat', 'DeviceLimitExceededException', 'DeviceService', 'DeviceSwapSchema', 'Dict', 'Field', 'ForbiddenException', 'ForgotPasswordSchema', 'GlobalAuthSetting', 'Group', 'HttpResponse', 'InvalidCredentialsException', 'Iterable', 'JsonResponse', 'List', 'LoginSchema', 'LogoutSchema', 'NotFoundException', 'OTPSendSchema', 'OTPService', 'OTPVerification', 'OTPVerifySchema', 'Optional', 'PasswordResetService', 'Permission', 'PorasunaException', 'RateLimitExceededException', 'RefreshTokenSchema', 'RegisterSchema', 'ResetPasswordSchema', 'Role', 'Router', 'Schema', 'SocialLoginSchema', 'StaffProfile', 'SupportDeviceResetAudit', 'TOTPDisableSchema', 'TOTPVerifyCodeSchema', 'UnauthorizedException', 'Union', 'UpdatePhoneSchema', 'UpdateProfileSchema', 'DeleteAccountSchema', 'User', 'UserDevice', 'UserRole', 'UserSession', 'VerifyResetOTPSchema', '_CAPABILITY_CATALOG', '_CORE_PROTECTED_ROLES', '_CUSTOMER_ROLES', '_DEFAULT_ROLE_CAPABILITIES', '_PRIVILEGED_ADMIN_ROLES', '_STAFF_PANEL_ROLES', '_SUPERADMIN_ROLES', '_can_revoke_user_role', '_classify_otp_status', '_enforce_csrf_if_mutating', '_ensure_role_mutation_authorized', '_ensure_system_role_edit_authorized', '_execute_audited_device_reset', '_get_max_devices_per_user', '_get_role_capabilities_map', '_log_reset_audit', '_log_session_audit', '_normalize_ip_address', '_parse_optional_json', '_parse_session_uuid', '_parse_valid_uuids', '_resolve_role_capabilities', '_revoke_user_sessions_and_tokens', '_save_role_capabilities', '_sync_user_flags_from_roles', 'build_error_envelope', 'build_success_envelope', 'bump_user_token_version', 'cache', 'check_admin_permission', 'check_capability', 'csv', 'datetime', 'dj_timezone', 'get_auth_user', 'get_client_device_name', 'get_client_fingerprint', 'get_client_ip', 'get_optional_auth_user', 'get_user_capabilities', 'get_user_token_version', 'hashlib', 'io', 'json', 'make_password', 'models', 'os', 'sign_payload', 'time', 'timedelta', 'timezone', 'transaction', 'uuid', 'validate_registration_email', 'validate_registration_password', 'verify_token']

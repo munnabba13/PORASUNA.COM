@@ -624,7 +624,9 @@ def bkash_create_payment_endpoint(request, payload: BKashCreatePaymentInput):
         raise PorasunaException(code="ORDER_ALREADY_PAID", message="এই অর্ডারটি ইতোমধ্যে পরিশোধিত হয়েছে।", status=400)
 
     bkash_res = BKashPaymentGateway.create_payment(order, callback_url=payload.callback_url)
-    return build_success_envelope(bkash_res, request=request)
+    safe_res = {k: v for k, v in bkash_res.items() if k != "payment"}
+    safe_res.setdefault("order_id", str(order.id))
+    return build_success_envelope(safe_res, request=request)
 
 
 @router.post("/checkout/manual", summary="Submit Personal or Merchant manual Send Money / Make Payment (bKash/Nagad)")
@@ -1039,6 +1041,48 @@ def sms_payment_webhook_endpoint(request, payload: SmsPaymentWebhookInput):
 # 4. Orders History, Details & Invoice
 # -----------------------------------------------------------------------------
 
+def _serialize_primary_order_payment(payments_list: List[Payment]) -> Optional[Dict[str, Any]]:
+    """Serializes the authoritative customer payment slot summary for an order."""
+    first_p = next(
+        (p for p in payments_list if p.status in ('SUCCESS', 'REFUNDED')),
+        None,
+    ) or (payments_list[0] if payments_list else None)
+    if not first_p:
+        return None
+    resp = first_p.raw_gateway_response if isinstance(first_p.raw_gateway_response, dict) else {}
+    gw = first_p.gateway or ""
+    acc_type = (
+        "merchant"
+        if gw in ("merchant_bkash", "merchant_nagad")
+        else ("personal" if gw in ("manual_bkash", "manual_nagad") else ("gateway" if gw in ("bkash", "nagad") else "system"))
+    )
+    return {
+        "payment_id": first_p.payment_id,
+        "gateway": first_p.gateway,
+        "account_type": acc_type,
+        "transaction_id": first_p.transaction_id,
+        "status": first_p.status,
+        "sender_phone": first_p.sender_phone or resp.get("sender_phone"),
+        "receiving_account_number": first_p.receiving_account_number or resp.get("receiving_account_number"),
+        "method_name": resp.get("method") or first_p.gateway.replace("_", " ").upper(),
+    }
+
+
+def _serialize_customer_order_items(items_list: List[OrderItem]) -> List[Dict[str, Any]]:
+    """Serializes order line items with normalized cover media URLs."""
+    return [
+        {
+            "id": str(i.id),
+            "ebook_id": str(i.ebook.id),
+            "title": i.ebook.title,
+            "cover_image_url": resolve_media_url(i.ebook.cover_image_url),
+            "unit_price": str(i.unit_price),
+            "final_price": str(i.final_price),
+        }
+        for i in items_list
+    ]
+
+
 @router.get("/orders", summary="List authenticated customer order history")
 def list_orders_endpoint(request):
     user = get_auth_user(request)
@@ -1051,32 +1095,10 @@ def list_orders_endpoint(request):
     data = []
     for o in orders:
         payments_list = list(o.payments.all())
-        first_p = next(
-            (p for p in payments_list if p.status in ('SUCCESS', 'REFUNDED')),
-            None,
-        ) or (payments_list[0] if payments_list else None)
+        p_data = _serialize_primary_order_payment(payments_list)
         invoices_list = list(o.invoices.all())
         inv = max(invoices_list, key=lambda x: x.created_at) if invoices_list else None
         items_list = list(o.items.all())
-        p_data = None
-        if first_p:
-            resp = first_p.raw_gateway_response if isinstance(first_p.raw_gateway_response, dict) else {}
-            gw = first_p.gateway or ""
-            acc_type = (
-                "merchant"
-                if gw in ("merchant_bkash", "merchant_nagad")
-                else ("personal" if gw in ("manual_bkash", "manual_nagad") else ("gateway" if gw in ("bkash", "nagad") else "system"))
-            )
-            p_data = {
-                "payment_id": first_p.payment_id,
-                "gateway": first_p.gateway,
-                "account_type": acc_type,
-                "transaction_id": first_p.transaction_id,
-                "status": first_p.status,
-                "sender_phone": first_p.sender_phone or resp.get("sender_phone"),
-                "receiving_account_number": first_p.receiving_account_number or resp.get("receiving_account_number"),
-                "method_name": resp.get("method") or first_p.gateway.replace("_", " ").upper(),
-            }
 
         data.append({
             "id": str(o.id),
@@ -1092,17 +1114,7 @@ def list_orders_endpoint(request):
             "created_at": o.created_at.isoformat(),
             "items_count": len(items_list),
             "payment": p_data,
-            "items": [
-                {
-                    "id": str(i.id),
-                    "ebook_id": str(i.ebook.id),
-                    "title": i.ebook.title,
-                    "cover_image_url": resolve_media_url(i.ebook.cover_image_url),
-                    "unit_price": str(i.unit_price),
-                    "final_price": str(i.final_price)
-                }
-                for i in items_list
-            ]
+            "items": _serialize_customer_order_items(items_list),
         })
 
     return build_success_envelope(data, request=request)
@@ -1113,20 +1125,34 @@ def get_order_endpoint(request, order_id: str):
     user = get_auth_user(request)
     order = None
 
-    q = Order.objects.all() if user.is_staff else Order.objects.filter(user=user)
+    q = (Order.objects.all() if user.is_staff else Order.objects.filter(user=user)).prefetch_related(
+        'items__ebook', 'payments__receiving_account', 'invoices', 'refunds'
+    )
     try:
-        order = q.filter(id=order_id).prefetch_related('items__ebook', 'payments').first()
+        order = q.filter(id=order_id).first()
     except Exception:
         pass
 
     if not order:
-        order = q.filter(order_number=order_id).prefetch_related('items__ebook', 'payments').first()
+        order = q.filter(order_number=order_id).first()
 
     if not order:
         raise NotFoundException(details={"message": "অর্ডার পাওয়া যায়নি।"})
 
-    invoice = Invoice.objects.filter(order=order).first()
-    successful_payment = order.payments.filter(status='SUCCESS').first()
+    invoices_list = list(order.invoices.all())
+    invoice = max(invoices_list, key=lambda x: x.created_at) if invoices_list else None
+    payments_list = list(order.payments.all())
+    successful_payment = next((p for p in payments_list if p.status in ('SUCCESS', 'REFUNDED')), None)
+    refunds_list = sorted(order.refunds.all(), key=lambda r: r.created_at, reverse=True)
+    completed_refunds_total = sum(
+        (r.amount for r in refunds_list if r.status == 'COMPLETED'),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"))
+    effective_refunded = (
+        completed_refunds_total
+        if completed_refunds_total > Decimal("0.00")
+        else Decimal(str((invoice.refunded_amount if invoice else None) or "0.00")).quantize(Decimal("0.01"))
+    )
 
     return build_success_envelope({
         "id": str(order.id),
@@ -1139,19 +1165,25 @@ def get_order_endpoint(request, order_id: str):
         "completed_at": order.completed_at.isoformat() if order.completed_at else None,
         "created_at": order.created_at.isoformat(),
         "invoice_number": invoice.invoice_number if invoice else None,
+        "receipt_status": invoice.receipt_status if invoice else None,
+        "combo_id": str(order.combo_id) if order.combo_id else None,
+        "combo_title": order.combo_title or None,
         "transaction_id": successful_payment.transaction_id if successful_payment else None,
         "payment_gateway": successful_payment.gateway if successful_payment else None,
-        "items": [
+        "payment": _serialize_primary_order_payment(payments_list),
+        "refunded_amount": str(effective_refunded),
+        "refunds": [
             {
-                "id": str(i.id),
-                "ebook_id": str(i.ebook.id),
-                "title": i.ebook.title,
-                "cover_image_url": i.ebook.cover_image_url,
-                "unit_price": str(i.unit_price),
-                "final_price": str(i.final_price)
+                "id": str(r.id),
+                "amount": str(r.amount),
+                "reason": r.reason,
+                "status": r.status,
+                "gateway_refund_id": r.gateway_refund_id,
+                "created_at": r.created_at.isoformat(),
             }
-            for i in order.items.all()
-        ]
+            for r in refunds_list
+        ],
+        "items": _serialize_customer_order_items(list(order.items.all())),
     }, request=request)
 
 

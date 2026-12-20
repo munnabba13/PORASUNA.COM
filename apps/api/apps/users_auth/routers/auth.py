@@ -41,6 +41,7 @@ from apps.users_auth.services import (
     PasswordResetService,
     bump_user_token_version,
     get_user_token_version,
+    parse_allowed_google_client_ids,
     validate_registration_email,
     validate_registration_password,
 )
@@ -124,11 +125,13 @@ def social_config_endpoint(request):
     import os
     from django.conf import settings as django_settings
 
-    google_id = (
+    raw_google_ids = (
         getattr(django_settings, "GOOGLE_OAUTH_CLIENT_ID", "")
         or os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
         or os.environ.get("NEXT_PUBLIC_GOOGLE_CLIENT_ID", "")
     ).strip()
+    google_client_ids = parse_allowed_google_client_ids(raw_google_ids)
+    google_id = google_client_ids[0] if google_client_ids else ""
     fb_id = (
         getattr(django_settings, "FACEBOOK_APP_ID", "")
         or os.environ.get("FACEBOOK_APP_ID", "")
@@ -140,6 +143,7 @@ def social_config_endpoint(request):
             "facebook_login_enabled": GlobalAuthSetting.is_facebook_login_enabled(),
             "google_enabled": bool(google_id) and GlobalAuthSetting.is_google_login_enabled(),
             "google_client_id": google_id,
+            "google_client_ids": google_client_ids,
             "facebook_enabled": bool(fb_id) and GlobalAuthSetting.is_facebook_login_enabled(),
             "facebook_app_id": fb_id,
         },
@@ -198,7 +202,8 @@ def device_swap_endpoint(request, payload: DeviceSwapSchema):
         new_fingerprint=client_fp,
         new_name=client_dev_name,
         user_agent=client_ua,
-        ip=client_ip
+        ip=client_ip,
+        device_type=payload.device_type,
     )
     return build_success_envelope(res, request=request)
 
@@ -384,9 +389,7 @@ def update_my_phone_endpoint(request, payload: UpdatePhoneSchema):
     )
 
 
-@router.get("/auth/me", summary="Get current authenticated user profile")
-def me_endpoint(request):
-    user = get_auth_user(request)
+def _serialize_user_profile(user: User) -> Dict[str, Any]:
     roles = list(user.user_roles.values_list('role_id', flat=True))
     reader_preferences = {}
     try:
@@ -396,7 +399,7 @@ def me_endpoint(request):
             reader_preferences = pref.preferences
     except Exception:
         pass
-    data = {
+    return {
         "id": str(user.id),
         "email": user.email,
         "phone": user.phone or "",
@@ -415,7 +418,41 @@ def me_endpoint(request):
         "reader_preferences": reader_preferences,
         "created_at": user.created_at.isoformat() if user.created_at else None,
     }
-    return build_success_envelope(data, request=request)
+
+
+@router.get("/auth/me", summary="Get current authenticated user profile")
+def me_endpoint(request):
+    user = get_auth_user(request)
+    return build_success_envelope(_serialize_user_profile(user), request=request)
+
+
+@router.patch("/auth/me", summary="Update current authenticated user profile")
+def update_me_endpoint(request, payload: UpdateProfileSchema):
+    user = get_auth_user(request)
+    updated_user = AuthService.update_profile(
+        user=user,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        curriculum_type=payload.curriculum_type,
+        grade_level=payload.grade_level,
+        ip_address=get_client_ip(request),
+        user_agent=request.META.get("HTTP_USER_AGENT", "Browser"),
+    )
+    return build_success_envelope(_serialize_user_profile(updated_user), request=request)
+
+
+@router.delete("/auth/me", summary="Self-delete and anonymize current customer account")
+def delete_me_endpoint(request, payload: DeleteAccountSchema):
+    user = get_auth_user(request)
+    res = AuthService.delete_own_account(
+        user=user,
+        password=payload.password,
+        confirm_delete=payload.confirm_delete,
+        reason=payload.reason or "",
+        ip_address=get_client_ip(request),
+        user_agent=request.META.get("HTTP_USER_AGENT", "Browser"),
+    )
+    return build_success_envelope(res, request=request)
 
 
 @router.post("/auth/change-password", summary="Change password for authenticated user & revoke other sessions")

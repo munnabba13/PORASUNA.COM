@@ -112,6 +112,18 @@ export function FooterView({
                 {pickText(footerConfig?.app_title, footerConfig?.app_title_en, "footer_app_title")}
               </span>
               <div className="flex items-center gap-3 flex-wrap">
+                <Link
+                  href="/download-app"
+                  onClick={stopNav}
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/40 text-[11px] font-bold text-white flex items-center gap-2 transition"
+                >
+                  <span>📱</span>
+                  <span>
+                    {language === "en"
+                      ? "Download App (Android & iOS)"
+                      : "অ্যাপ ডাউনলোড (Android ও iOS)"}
+                  </span>
+                </Link>
                 {footerConfig?.playstore_url && footerConfig.playstore_url !== "#" ? (
                   <a
                     href={footerConfig.playstore_url}

@@ -1,0 +1,58 @@
+{
+  "name": "পড়াশুনা.com — ডিজিটাল ই-বুক ও স্মার্ট রিডার",
+  "short_name": "পড়াশুনা.com",
+  "description": "বাংলাদেশের শীর্ষস্থানীয় ডিজিটাল ই-বুক মার্কেটপ্লেস ও আধুনিক ক্লিন DRM রিডার প্ল্যাটফর্ম",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FFFFFF",
+  "theme_color": "#075E59",
+  "lang": "bn-BD",
+  "dir": "ltr",
+  "categories": ["education", "productivity", "books"],
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "আমার লাইব্রেরি",
+      "short_name": "লাইব্রেরি",
+      "description": "আপনার সংগৃহীত ই-বুকসমূহ পড়ুন",
+      "url": "/library",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "ই-বুক স্টোর",
+      "short_name": "ই-বুক স্টোর",
+      "description": "নতুন ও জনপ্রিয় ডিজিটাল ই-বুক খুঁজুন",
+      "url": "/ebooks",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "অ্যাপ ডাউনলোড",
+      "short_name": "অ্যাপ",
+      "description": "Android APK ও iPhone PWA ইনস্টল গাইড",
+      "url": "/download-app",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

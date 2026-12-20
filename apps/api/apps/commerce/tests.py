@@ -21,6 +21,7 @@ from datetime import timedelta
 from django.test import TestCase, Client
 from django.utils import timezone
 from django.core.cache import cache
+from django.db.models import Sum
 
 from apps.users_auth.models import User, Role, UserRole
 from apps.users_auth.services import AuthService
@@ -4771,6 +4772,288 @@ class PartnerApplicationOnboardingTestCase(TestCase):
         self.assertEqual(r_reject.status_code, 200)
         self.assertEqual(r_reject.json()["data"]["application"]["status"], "REJECTED")
         self.assertEqual(PartnerApplication.objects.get(id=teacher_app_id).admin_notes, "দয়া করে পোর্টফোলিও লিংক যোগ করুন")
+
+
+class Phase5MobileOrderEnrichmentTestCase(TestCase):
+    """Verifies Phase 5 mobile order enrichment, idempotency, MFS, and balanced accounting."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = Client()
+        self.customer_role, _ = Role.objects.get_or_create(id="CUSTOMER", defaults={"name": "গ্রাহক"})
+        self.admin_role, _ = Role.objects.get_or_create(id="SUPER_ADMIN", defaults={"name": "অ্যাডমিন"})
+
+        self.customer = User.objects.create_user(
+            email="mobile_buyer@porasuna.com",
+            phone="+8801712999001",
+            password="MobilePass@2026",
+            first_name="Rafiq",
+            last_name="Islam",
+            is_active=True,
+        )
+        UserRole.objects.create(user=self.customer, role=self.customer_role)
+
+        self.admin_user = User.objects.create_superuser(
+            email="mobile_fin_admin@porasuna.com",
+            password="AdminPass@2026",
+            first_name="Fin",
+            last_name="Admin",
+        )
+        UserRole.objects.create(user=self.admin_user, role=self.admin_role)
+
+        self.mobile_fp = "a9" * 32
+        self.customer_token = AuthService.login(
+            identifier=self.customer.email,
+            password="MobilePass@2026",
+            fingerprint=self.mobile_fp,
+            device_name="Pixel 8 Pro (Android 15)",
+            device_type="ANDROID",
+        )["access_token"]
+        self.admin_token = AuthService.login(
+            identifier=self.admin_user.email,
+            password="AdminPass@2026",
+            fingerprint="fp_admin_desktop_01",
+        )["access_token"]
+
+        self.category = EBookCategory.objects.create(name="Medical", slug="medical", is_active=True)
+        self.author = EBookAuthor.objects.create(name="Dr. Sultana", slug="dr-sultana", is_active=True)
+        self.ebook = EBook.objects.create(
+            title="Medical Admission Question Bank",
+            slug="med-qb-2026",
+            category=self.category,
+            author=self.author,
+            regular_price=Decimal("500.00"),
+            cover_image_url="/media/ebooks/covers/med_qb.png",
+            total_pages=320,
+            status="PUBLISHED",
+        )
+
+    def _auth_headers(self, token: str, *, include_idempotency: bool = False):
+        headers = {
+            "HTTP_AUTHORIZATION": f"Bearer {token}",
+            "HTTP_X_DEVICE_FINGERPRINT": self.mobile_fp,
+            "HTTP_X_DEVICE_NAME": "Pixel 8 Pro (Android 15)",
+        }
+        if include_idempotency:
+            headers["HTTP_IDEMPOTENCY_KEY"] = str(uuid.uuid4())
+        return headers
+
+    def test_order_detail_enriched_with_payment_refunds_media_url_and_balanced_ledger(self):
+        from apps.commerce.models import PaymentReceivingAccount, JournalLine
+        from apps.core_platform.models import PlatformSetting
+
+        PlatformSetting.objects.update_or_create(
+            id="payment_gateways_config",
+            defaults={
+                "is_public": True,
+                "value": {
+                    "bkash_enabled": True,
+                    "nagad_enabled": False,
+                    "manual_enabled": True,
+                    "manual_bkash_enabled": False,
+                    "merchant_bkash_enabled": True,
+                    "manual_nagad_enabled": False,
+                    "merchant_nagad_enabled": False,
+                },
+            },
+        )
+        PaymentReceivingAccount.objects.create(
+            method="BKASH",
+            account_type="merchant",
+            account_number="01811000222",
+            label="PORASUNA bKash Merchant",
+            is_active=True,
+        )
+
+        # 1. Submit Merchant bKash manual checkout from mobile client
+        r_manual = self.client.post(
+            "/api/v1/checkout/manual",
+            data=json.dumps({
+                "payment_method": "merchant_bkash",
+                "sender_phone": "+8801712999001",
+                "transaction_id": "txr99887766",
+                "ebook_ids": [str(self.ebook.id)],
+            }),
+            content_type="application/json",
+            **self._auth_headers(self.customer_token, include_idempotency=True),
+        )
+        self.assertEqual(r_manual.status_code, 200)
+        order_id = r_manual.json()["data"]["order_id"]
+        self.assertEqual(r_manual.json()["data"]["gateway"], "merchant_bkash")
+
+        # Pending GET /orders/{id} returns enriched payment slot & normalized cover URL
+        r_detail_pending = self.client.get(
+            f"/api/v1/orders/{order_id}",
+            **self._auth_headers(self.customer_token),
+        )
+        self.assertEqual(r_detail_pending.status_code, 200)
+        detail = r_detail_pending.json()["data"]
+        self.assertIsNotNone(detail["payment"])
+        self.assertEqual(detail["payment"]["gateway"], "merchant_bkash")
+        self.assertEqual(detail["payment"]["account_type"], "merchant")
+        self.assertEqual(detail["payment"]["receiving_account_number"], "01811000222")
+        self.assertEqual(detail["refunded_amount"], "0.00")
+        self.assertEqual(detail["refunds"], [])
+        self.assertIn("/media/ebooks/covers/med_qb.png", detail["items"][0]["cover_image_url"])
+
+        # 2. Admin approves order -> unlocks BookEntitlement + Invoice + Balanced JournalEntry
+        r_approve = self.client.post(
+            f"/api/v1/admin/orders/{order_id}/approve",
+            data=json.dumps({}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertEqual(r_approve.status_code, 200)
+        self.assertTrue(
+            BookEntitlement.objects.filter(
+                user=self.customer, ebook=self.ebook, status="ACTIVE"
+            ).exists()
+        )
+
+        # Verify double-entry accounting balance (SUM(debit) == SUM(credit))
+        totals = JournalLine.objects.aggregate(
+            total_debit=Sum("debit"),
+            total_credit=Sum("credit"),
+        )
+        self.assertEqual(totals["total_debit"], totals["total_credit"])
+        self.assertGreater(totals["total_debit"], Decimal("0.00"))
+
+        # 3. Admin issues refund -> GET /orders/{id} exposes refunds[] and refunded_amount + backward-compat keys
+        r_refund = self.client.post(
+            f"/api/v1/admin/orders/{order_id}/refund",
+            data=json.dumps({"reason": "Duplicate test order"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertEqual(r_refund.status_code, 200)
+
+        r_detail_refunded = self.client.get(
+            f"/api/v1/orders/{order_id}",
+            **self._auth_headers(self.customer_token),
+        )
+        self.assertEqual(r_detail_refunded.status_code, 200)
+        d_ref = r_detail_refunded.json()["data"]
+        self.assertEqual(d_ref["order_status"], "REFUNDED")
+        self.assertEqual(d_ref["refunded_amount"], "500.00")
+        self.assertEqual(len(d_ref["refunds"]), 1)
+        self.assertEqual(d_ref["refunds"][0]["reason"], "Duplicate test order")
+        self.assertEqual(d_ref["transaction_id"], "TXR99887766")
+        self.assertEqual(d_ref["payment_gateway"], "merchant_bkash")
+
+        totals_after_refund = JournalLine.objects.aggregate(
+            total_debit=Sum("debit"),
+            total_credit=Sum("credit"),
+        )
+        self.assertEqual(totals_after_refund["total_debit"], totals_after_refund["total_credit"])
+
+    def test_mobile_deep_link_referral_attribution_and_commission_record(self):
+        from apps.commerce.models import (
+            CommissionRecord,
+            PaymentReceivingAccount,
+            ReferralPartner,
+        )
+        from apps.core_platform.models import PlatformSetting
+        from apps.users_auth.models import User
+
+        PlatformSetting.objects.update_or_create(
+            id="payment_gateways_config",
+            defaults={
+                "is_public": True,
+                "value": {
+                    "bkash_enabled": True,
+                    "nagad_enabled": False,
+                    "manual_enabled": True,
+                    "manual_bkash_enabled": False,
+                    "merchant_bkash_enabled": True,
+                    "manual_nagad_enabled": False,
+                    "merchant_nagad_enabled": False,
+                },
+            },
+        )
+        PaymentReceivingAccount.objects.create(
+            method="BKASH",
+            account_type="merchant",
+            account_number="01811000222",
+            label="PORASUNA bKash Merchant",
+            is_active=True,
+        )
+        partner_user = User.objects.create_user(
+            email="mob_partner@porasuna.com",
+            password="StrongPassword123!",
+            first_name="Rafiq",
+            last_name="Mentor",
+        )
+        partner = ReferralPartner.objects.create(
+            user=partner_user,
+            partner_code="mobrafiq",
+            display_name="Rafiq Mentor",
+            partner_type="TEACHER",
+            default_commission_type="PERCENT",
+            default_commission_rate=Decimal("15.00"),
+            commission_on_link_without_coupon=True,
+            status="ACTIVE",
+        )
+
+        # 1. Mobile opens `/ref/mobrafiq` -> calls POST /referrals/track without browser cookies
+        tr = self.client.post(
+            "/api/v1/referrals/track",
+            data=json.dumps({
+                "partner_code": "MOBRAFIQ",
+                "landing_path": f"/ebooks/{self.ebook.slug}",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(tr.status_code, 200)
+        visitor_token = tr.json()["data"]["visitor_token"]
+        self.assertTrue(visitor_token)
+
+        # 2. Customer signs in & calls POST /referrals/bind with body fields
+        bind = self.client.post(
+            "/api/v1/referrals/bind",
+            data=json.dumps({
+                "partner_code": "mobrafiq",
+                "visitor_token": visitor_token,
+            }),
+            content_type="application/json",
+            **self._auth_headers(self.customer_token),
+        )
+        self.assertEqual(bind.status_code, 200)
+        self.assertTrue(bind.json()["data"]["attributed"])
+
+        # 3. Mobile checks out passing ref_code + visitor_token + utm params
+        r_manual = self.client.post(
+            "/api/v1/checkout/manual",
+            data=json.dumps({
+                "payment_method": "merchant_bkash",
+                "sender_phone": "01712999002",
+                "transaction_id": "MOBREF1234",
+                "ebook_ids": [str(self.ebook.id)],
+                "ref_code": "mobrafiq",
+                "visitor_token": visitor_token,
+                "utm_source": "mobile_app_link",
+                "utm_campaign": "hsc26",
+            }),
+            content_type="application/json",
+            **self._auth_headers(self.customer_token, include_idempotency=True),
+        )
+        self.assertEqual(r_manual.status_code, 200)
+        order_id = r_manual.json()["data"]["order_id"]
+
+        # 4. Admin approves order -> attributes to ReferralPartner & creates CommissionRecord
+        r_app = self.client.post(
+            f"/api/v1/admin/orders/{order_id}/approve",
+            data=json.dumps({}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertEqual(r_app.status_code, 200)
+        comm = CommissionRecord.objects.get(order_id=order_id)
+        self.assertEqual(comm.partner_id, partner.id)
+        self.assertEqual(comm.commission_amount, Decimal("75.00"))
+
 
 
 

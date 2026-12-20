@@ -4,6 +4,7 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { WhatsAppButton } from "@/components/layout/WhatsAppButton";
 import { ReferralTracker } from "@/components/layout/ReferralTracker";
+import { PwaManager } from "@/components/pwa/PwaManager";
 import { LanguageProvider } from "@/lib/language-context";
 import { PlatformSettingsProvider } from "@/lib/platform-settings-context";
 import { AuthProvider } from "@/lib/auth-context";
@@ -12,7 +13,7 @@ import { PurchasedBooksProvider } from "@/lib/purchased-books-context";
 export const metadata: Metadata = {
   title: "পড়াশুনা.com | ডিজিটাল ই-বুক মার্কেটপ্লেস ও স্মার্ট রিডার",
   description: "পড়াশুনা.com — বাংলাদেশের সেরা ডিজিটাল ই-বুক প্ল্যাটফর্ম ও আধুনিক ক্লিন DRM রিডার।",
-  manifest: "/manifest.json",
+  manifest: "/manifest.webmanifest",
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },
@@ -34,7 +35,6 @@ export const viewport = {
   themeColor: "#075E59",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover" as const,
 };
 
@@ -72,6 +72,7 @@ export default function RootLayout({
 
                 {/* 10MS Style Floating WhatsApp Action */}
                 <WhatsAppButton />
+                <PwaManager />
               </PurchasedBooksProvider>
             </AuthProvider>
           </PlatformSettingsProvider>

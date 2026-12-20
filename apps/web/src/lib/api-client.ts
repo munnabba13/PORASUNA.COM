@@ -7,6 +7,7 @@ import {
   clearAuthSession,
   getAccessToken,
   getRefreshToken,
+  setSessionEndReason,
   updateStoredTokens,
 } from "@/lib/auth-storage";
 
@@ -127,7 +128,16 @@ export class PorasunaApiClient {
           body: JSON.stringify(storedRefresh ? { refresh_token: storedRefresh } : {}),
         });
         if (!refreshResponse.ok) {
+          const errJson = await refreshResponse.json().catch(() => null);
+          const detailCode = errJson?.error?.details?.code || errJson?.error?.code;
           if (typeof window !== "undefined") {
+            if (detailCode === "DEVICE_REVOKED") {
+              setSessionEndReason("device_revoked");
+            } else if (detailCode === "TOKEN_REVOKED") {
+              setSessionEndReason("token_revoked");
+            } else if (detailCode === "SESSION_EXPIRED" || refreshResponse.status === 401) {
+              setSessionEndReason("session_expired");
+            }
             clearAuthSession();
           }
           return null;

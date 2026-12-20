@@ -113,7 +113,7 @@ def login_endpoint(request, payload: LoginSchema):
             "success": False,
             "error": {
                 "code": "DEVICE_LIMIT_EXCEEDED",
-                "message": "স্মার্ট ২-ডিভাইস সীমা অতিক্রান্ত। অনুগ্রহ করে একটি ডিভাইস নির্বাচন করে সোয়াপ করুন।",
+                "message": "ইতিমধ্যে ২টি ডিভাইসে লগইন করা আছে। এই ডিভাইসে লগইন করতে পুরোনো যেকোনো ১টি ডিভাইস লগআউট করুন।",
                 "status": 409,
                 "details": details
             }
@@ -175,7 +175,7 @@ def social_login_endpoint(request, payload: SocialLoginSchema):
             "success": False,
             "error": {
                 "code": "DEVICE_LIMIT_EXCEEDED",
-                "message": "স্মার্ট ২-ডিভাইস সীমা অতিক্রান্ত। অনুগ্রহ করে একটি ডিভাইস নির্বাচন করে সোয়াপ করুন।",
+                "message": "ইতিমধ্যে ২টি ডিভাইসে লগইন করা আছে। এই ডিভাইসে লগইন করতে পুরোনো যেকোনো ১টি ডিভাইস লগআউট করুন।",
                 "status": 409,
                 "details": details
             }

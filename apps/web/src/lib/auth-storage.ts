@@ -10,6 +10,35 @@ const USER_INFO_KEY = "user_info";
 const REMEMBER_PREF_KEY = "porasuna_session_persist";
 const PRESENCE_COOKIE = "porasuna_logged_in";
 const STAFF_COOKIE = "porasuna_staff";
+const SESSION_END_REASON_KEY = "porasuna_session_end_reason";
+
+export type SessionEndReason = "device_revoked" | "session_expired" | "token_revoked";
+
+export function setSessionEndReason(reason: SessionEndReason | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!reason) {
+      window.sessionStorage.removeItem(SESSION_END_REASON_KEY);
+    } else {
+      window.sessionStorage.setItem(SESSION_END_REASON_KEY, reason);
+    }
+  } catch {}
+}
+
+export function getSessionEndReason(): SessionEndReason | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.sessionStorage.getItem(SESSION_END_REASON_KEY);
+    if (val === "device_revoked" || val === "session_expired" || val === "token_revoked") {
+      return val;
+    }
+  } catch {}
+  return null;
+}
+
+export function clearSessionEndReason(): void {
+  setSessionEndReason(null);
+}
 
 export interface StoredAuthUser {
   id?: string;
@@ -157,6 +186,7 @@ export function persistAuthSession(params: {
 
   const isStaff = Boolean(normalizedUser?.is_staff || normalizedUser?.is_superuser);
   syncAuthCookies(isStaff, persistent);
+  clearSessionEndReason();
 
   window.dispatchEvent(new Event("authchange"));
 }

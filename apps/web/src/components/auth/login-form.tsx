@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient, PorasunaApiError } from "@/lib/api-client";
 import { usePostAuthFlow } from "@/lib/auth-context";
-import { isAdminOrStaffUser } from "@/lib/auth-storage";
+import { getSessionEndReason, isAdminOrStaffUser, SessionEndReason } from "@/lib/auth-storage";
 import { getDeviceFingerprint, getDeviceName } from "@/lib/fingerprint";
 import { DeviceSwapModal } from "./device-swap-modal";
 import { OTPModal } from "./otp-modal";
@@ -26,6 +26,7 @@ export function LoginForm() {
   const [totpCode, setTotpCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<SessionEndReason | null>(null);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string>(
     process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || ""
@@ -59,6 +60,7 @@ export function LoginForm() {
   useEffect(() => {
     const search = window.location.search || "";
     setSearchSuffix(search);
+    setSessionNotice(getSessionEndReason());
     const params = new URLSearchParams(search);
     const prefillId = params.get("identifier");
     if (prefillId) {
@@ -341,6 +343,36 @@ export function LoginForm() {
       ) : (
         <div className="mt-4 rounded-xl bg-[#F0FAF7] border border-[#D9F5EB] px-3.5 py-2 text-center text-[11px] font-semibold text-[#075E59]">
           পাসওয়ার্ড অথবা Facebook/Google দিয়ে লগইন করুন (ওটিপি লগইন সাময়িকভাবে বন্ধ)
+        </div>
+      )}
+
+      {sessionNotice && !errorMsg && (
+        <div
+          className={`mt-4 flex items-start gap-2.5 rounded-xl p-3.5 text-xs border ${
+            sessionNotice === "device_revoked"
+              ? "bg-amber-50 text-amber-900 border-amber-200"
+              : "bg-slate-50 text-slate-700 border-slate-200"
+          }`}
+        >
+          <AlertCircle
+            className={`h-4 w-4 flex-shrink-0 mt-0.5 ${
+              sessionNotice === "device_revoked" ? "text-amber-600" : "text-slate-500"
+            }`}
+          />
+          <div className="flex-1 leading-relaxed">
+            {sessionNotice === "device_revoked" ? (
+              <>
+                <span className="font-bold block">এই ডিভাইস থেকে লগআউট হয়েছে</span>
+                <span>
+                  একটি অ্যাকাউন্টে সর্বোচ্চ ২টি ডিভাইসে একসাথে লগইন রাখা যায়। অন্য একটি ডিভাইসে লগইন করায় এই ডিভাইসের সেশন বন্ধ হয়েছে। আবার পড়তে চাইলে পুনরায় লগইন করুন।
+                </span>
+              </>
+            ) : (
+              <span>
+                নিরাপত্তার জন্য আপনার আগের লগইন সেশন শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।
+              </span>
+            )}
+          </div>
         </div>
       )}
 

@@ -1948,6 +1948,7 @@ class AuthService:
         norm_ip = _normalize_client_ip(ip_address) or "127.0.0.1"
 
         err_msg: Optional[str] = None
+        err_code: Optional[str] = None
         new_access_token: Optional[str] = None
         new_refresh_token: Optional[str] = None
         session_id_str: Optional[str] = None
@@ -1972,17 +1973,22 @@ class AuthService:
                             compromised.is_revoked = True
                             compromised.save(update_fields=["is_revoked"])
                             cache.set(f"revoked_sess:{sid_uuid}", True, timeout=86400)
-                            err_msg = "রিফ্রেশ টোকেন পুনঃব্যবহার সনাক্ত হয়েছে। নিরাপত্তার স্বার্থে সেশনটি বাতিল করা হয়েছে। পুনরায় লগইন করুন।"
+                            err_code = "TOKEN_REVOKED"
+                            err_msg = "নিরাপত্তার স্বার্থে আপনার এই লগইন সেশনটি বন্ধ করা হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।"
                     except (ValueError, TypeError):
                         pass
                 if not err_msg:
-                    err_msg = "সেশন বাতিল করা হয়েছে। পুনরায় লগইন করুন।"
-            elif session.is_revoked or cache.get(f"revoked_sess:{session.id}"):
-                err_msg = "সেশন বাতিল করা হয়েছে। পুনরায় লগইন করুন।"
-            elif session.expires_at and session.expires_at <= now:
-                err_msg = "সেশনের মেয়াদ শেষ হয়ে গেছে। পুনরায় লগইন করুন।"
+                    err_code = "TOKEN_REVOKED"
+                    err_msg = "নিরাপত্তার জন্য আপনার এই লগইন সেশনটি বন্ধ করা হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।"
             elif session.device and not session.device.is_active:
-                err_msg = "ডিভাইসটি নিষ্ক্রিয় করা হয়েছে। পুনরায় লগইন করুন।"
+                err_code = "DEVICE_REVOKED"
+                err_msg = "একটি অ্যাকাউন্টে সর্বোচ্চ ২টি ডিভাইসে একসাথে লগইন রাখা যায়। অন্য একটি ডিভাইসে লগইন করায় এই ডিভাইসের সেশন বন্ধ হয়েছে। আবার পড়তে চাইলে পুনরায় লগইন করুন।"
+            elif session.is_revoked or cache.get(f"revoked_sess:{session.id}"):
+                err_code = "TOKEN_REVOKED"
+                err_msg = "নিরাপত্তার জন্য আপনার এই লগইন সেশনটি বন্ধ করা হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।"
+            elif session.expires_at and session.expires_at <= now:
+                err_code = "SESSION_EXPIRED"
+                err_msg = "নিরাপত্তার জন্য আপনার লগইন সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।"
             else:
                 roles = list(user.user_roles.values_list('role_id', flat=True))
                 user_ver = get_user_token_version(user.id, user)
@@ -2010,7 +2016,10 @@ class AuthService:
                 session.save(update_fields=["refresh_token_hash", "ip_address", "expires_at"])
 
         if err_msg is not None:
-            raise UnauthorizedException(details={"message": err_msg})
+            raise UnauthorizedException(
+                message=err_msg,
+                details={"code": err_code or "TOKEN_REVOKED"},
+            )
 
         if session_id_str:
             cache.set(f"rotated_rt:{refresh_hash}", session_id_str, timeout=86400 * 30)

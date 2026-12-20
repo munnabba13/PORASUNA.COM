@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { BookOpen, BookMarked, ArrowRight, Sparkles, AlertCircle } from "lucide-react";
+import { BookOpen, BookMarked, ArrowRight, Sparkles, AlertCircle, ShieldAlert, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
+import { getSessionEndReason, SessionEndReason } from "@/lib/auth-storage";
 import { toBengaliNumerals } from "@/lib/utils";
 import { useLanguage } from "@/lib/language-context";
 import { SafeCoverImage } from "@/components/catalog/SafeCoverImage";
@@ -29,6 +30,7 @@ export default function LibraryPage() {
   const [books, setBooks] = useState<LibraryBook[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<"none" | "login_required" | SessionEndReason>("none");
 
   useEffect(() => {
     fetchLibrary();
@@ -36,13 +38,30 @@ export default function LibraryPage() {
 
   const fetchLibrary = async () => {
     setLoading(true);
+    setError(null);
+    setAuthState("none");
     try {
       const res: any = await apiClient.get("/library");
       if (res.success && res.data) {
         setBooks(res.data);
       }
     } catch (err: any) {
-      setError(err.message || t("library_loading"));
+      const status = err?.status;
+      const detailCode = err?.details?.code || err?.code;
+      const storedReason = getSessionEndReason();
+      if (status === 401 || detailCode === "AUTH_REQUIRED" || detailCode === "DEVICE_REVOKED" || detailCode === "SESSION_EXPIRED" || detailCode === "TOKEN_REVOKED") {
+        if (detailCode === "DEVICE_REVOKED" || storedReason === "device_revoked") {
+          setAuthState("device_revoked");
+        } else if (detailCode === "SESSION_EXPIRED" || storedReason === "session_expired") {
+          setAuthState("session_expired");
+        } else if (detailCode === "TOKEN_REVOKED" || storedReason === "token_revoked") {
+          setAuthState("token_revoked");
+        } else {
+          setAuthState("login_required");
+        }
+      } else {
+        setError(err.message || t("library_loading"));
+      }
     } finally {
       setLoading(false);
     }
@@ -73,12 +92,53 @@ export default function LibraryPage() {
 
       {loading ? (
         <div className="py-24 text-center text-slate-400">{t("library_loading")}</div>
+      ) : authState !== "none" ? (
+        <div
+          className={`p-8 sm:p-10 text-center border rounded-2xl max-w-xl mx-auto ${
+            authState === "device_revoked"
+              ? "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+              : "border-emerald-200/80 bg-[#F0FAF7] text-slate-800 dark:border-emerald-900/60 dark:bg-slate-900 dark:text-slate-100"
+          }`}
+        >
+          <div
+            className={`h-12 w-12 rounded-2xl mx-auto mb-3 flex items-center justify-center ${
+              authState === "device_revoked"
+                ? "bg-amber-100 text-amber-600 dark:bg-amber-900/50 dark:text-amber-300"
+                : "bg-emerald-100 text-[#075E59] dark:bg-emerald-900/50 dark:text-emerald-300"
+            }`}
+          >
+            {authState === "device_revoked" ? (
+              <ShieldAlert className="h-6 w-6" />
+            ) : (
+              <Lock className="h-6 w-6" />
+            )}
+          </div>
+          <h2 className="text-lg font-bold mb-1.5">
+            {authState === "device_revoked"
+              ? "এই ডিভাইস থেকে লগআউট হয়েছে"
+              : authState === "session_expired" || authState === "token_revoked"
+              ? "লগইন সেশন শেষ হয়েছে"
+              : "আপনার লাইব্রেরি দেখতে লগইন করুন"}
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
+            {authState === "device_revoked"
+              ? "একটি অ্যাকাউন্টে সর্বোচ্চ ২টি ডিভাইসে একসাথে লগইন রাখা যায়। অন্য একটি ডিভাইসে লগইন করায় এই ডিভাইসের সেশন বন্ধ হয়েছে। আবার পড়তে চাইলে পুনরায় লগইন করুন।"
+              : authState === "session_expired" || authState === "token_revoked"
+              ? "নিরাপত্তার জন্য আপনার লগইন সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।"
+              : "আপনার কেনা সব বই অ্যাকাউন্টে সুরক্ষিত আছে। পড়তে চাইলে নিচের বাটনে ক্লিক করে লগইন করুন।"}
+          </p>
+          <Button asChild className="mt-5 bg-[#07866F] hover:bg-[#075E59] text-white font-semibold px-6">
+            <Link href="/login?next=/library">
+              {authState === "device_revoked" ? "পুনরায় লগইন করুন" : "লগইন করুন"}
+            </Link>
+          </Button>
+        </div>
       ) : error ? (
         <div className="p-8 text-center border border-rose-100 rounded-2xl bg-rose-50/50 text-rose-700">
           <AlertCircle className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm font-semibold">{error}</p>
-          <Button asChild variant="outline" className="mt-4 text-xs">
-            <Link href="/login">{t("nav_login")}</Link>
+          <Button variant="outline" className="mt-4 text-xs" onClick={fetchLibrary}>
+            আবার চেষ্টা করুন
           </Button>
         </div>
       ) : books.length === 0 ? (

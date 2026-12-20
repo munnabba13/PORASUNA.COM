@@ -122,7 +122,8 @@ def get_auth_user(request) -> User:
                     parsed_ver = -1
 
                 is_revoked_token = parsed_ver < effective_ver
-                if dev_id and cache.get(f"revoked_dev:{dev_id}"):
+                is_device_revoked = bool(dev_id and cache.get(f"revoked_dev:{dev_id}"))
+                if is_device_revoked:
                     is_revoked_token = True
                 if sid:
                     if cache.get(f"revoked_sess:{sid}"):
@@ -136,8 +137,16 @@ def get_auth_user(request) -> User:
                         except (ValueError, TypeError):
                             is_revoked_token = True
 
+                if is_device_revoked:
+                    raise UnauthorizedException(
+                        message="একটি অ্যাকাউন্টে সর্বোচ্চ ২টি ডিভাইসে একসাথে লগইন রাখা যায়। অন্য একটি ডিভাইসে লগইন করায় এই ডিভাইসের সেশন বন্ধ হয়েছে। আবার পড়তে চাইলে পুনরায় লগইন করুন।",
+                        details={"code": "DEVICE_REVOKED"},
+                    )
                 if is_revoked_token:
-                    raise UnauthorizedException(details={"code": "TOKEN_REVOKED", "message": "সেশন বাতিল করা হয়েছে। পুনরায় লগইন করুন।"})
+                    raise UnauthorizedException(
+                        message="নিরাপত্তার জন্য আপনার এই লগইন সেশনটি বন্ধ করা হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।",
+                        details={"code": "TOKEN_REVOKED"},
+                    )
 
                 if not explicit_token:
                     _enforce_csrf_if_mutating(request)
@@ -146,16 +155,25 @@ def get_auth_user(request) -> User:
                 request.auth_device_id = dev_id
                 return user
         elif explicit_token:
-            raise UnauthorizedException(details={"message": "অবৈধ বা মেয়াদোত্তীর্ণ অথেনটিকেশন টোকেন।"})
+            raise UnauthorizedException(
+                message="নিরাপত্তার জন্য আপনার লগইন সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।",
+                details={"code": "SESSION_EXPIRED"},
+            )
 
     # 2. Django session authentication (e.g. admin portal session when no valid Bearer token was sent)
     if getattr(request, 'user', None) and request.user.is_authenticated:
         if not getattr(request.user, 'is_active', True):
-            raise UnauthorizedException(details={"message": "অ্যাকাউন্টটি নিষ্ক্রিয়।"})
+            raise UnauthorizedException(
+                message="আপনার অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। অনুগ্রহ করে সাপোর্টে যোগাযোগ করুন।",
+                details={"code": "ACCOUNT_INACTIVE"},
+            )
         _enforce_csrf_if_mutating(request)
         return request.user
 
-    raise UnauthorizedException(details={"message": "অথেনটিকেশন টোকেন প্রদান করুন।"})
+    raise UnauthorizedException(
+        message="আপনার লাইব্রেরি ও অ্যাকাউন্ট দেখতে অনুগ্রহ করে লগইন করুন।",
+        details={"code": "AUTH_REQUIRED"},
+    )
 
 
 

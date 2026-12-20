@@ -287,10 +287,17 @@ function OrdersCommerceDashboardContent() {
         reason,
       });
       if (res?.success) {
-        showToast(res.data?.message || "বাল্ক অ্যাকশন সম্পন্ন হয়েছে।");
+        const errs: string[] = Array.isArray(res.data?.errors) ? res.data.errors : [];
+        if (errs.length > 0) {
+          alert(`${res.data?.message || "কিছু অর্ডার সম্পন্ন হয়নি:"}\n\n${errs.join("\n")}`);
+        } else {
+          showToast(res.data?.message || "বাল্ক অ্যাকশন সম্পন্ন হয়েছে।");
+        }
         setBulkAction("");
         setSelectedIds([]);
         await loadOrdersData();
+      } else {
+        alert(res?.error?.message || "বাল্ক অ্যাকশন ব্যর্থ হয়েছে।");
       }
     } catch (err: any) {
       alert(err?.message || "বাল্ক অ্যাকশন ব্যর্থ হয়েছে।");

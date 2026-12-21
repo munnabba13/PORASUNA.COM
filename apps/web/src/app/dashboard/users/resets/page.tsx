@@ -81,8 +81,9 @@ function UserResetsPageContent() {
     allow_staff_reset: true,
     require_otp_verification: false,
     monthly_abuse_threshold: 3,
+    monthly_swap_limit: 2,
     require_reason_min_length: 5,
-    max_devices_per_user: 2,
+    max_devices_per_user: 3,
   });
   const [agentsList, setAgentsList] = useState<ResetAgentOption[]>([]);
   const [repeatUsers, setRepeatUsers] = useState<ResetRepeatUserSummary[]>([]);
@@ -130,13 +131,16 @@ function UserResetsPageContent() {
   const [executingReset, setExecutingReset] = useState(false);
 
   // Policy Config Modal State
-  const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [policyModalOpen, setPolicyModalOpen] = useState(
+    () => searchParams.get("open_policy") === "1"
+  );
   const [policyForm, setPolicyForm] = useState<ResetPolicy>({
     allow_staff_reset: true,
     require_otp_verification: false,
     monthly_abuse_threshold: 3,
+    monthly_swap_limit: 2,
     require_reason_min_length: 5,
-    max_devices_per_user: 2,
+    max_devices_per_user: 3,
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
 
@@ -578,6 +582,9 @@ function UserResetsPageContent() {
                 }`}
               >
                 {policy.require_otp_verification ? "🔒 OTP ভেরিফিকেশন বাধ্যতামূলক" : "⚡ স্টাফ বাইপাস অনুমোদিত"}
+              </span>
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                সক্রিয় ডিভাইস সীমা: {toBengaliDigits(policy.max_devices_per_user)}টি
               </span>
               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
                 <Lock className="w-2.5 h-2.5 inline mr-0.5" /> ১০০% অপরিবর্তনীয় (SHA-256 Guard)
@@ -1736,6 +1743,53 @@ function UserResetsPageContent() {
             </div>
 
             <form onSubmit={handleSavePolicy} className="p-4 sm:p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-slate-900 block">
+                      সর্বোচ্চ সক্রিয় ডিভাইস সীমা (ব্যাকএন্ড লক)
+                    </span>
+                    <span className="text-[11px] text-slate-600 block mt-0.5">
+                      একজন পাঠক একসাথে কয়টি ব্রাউজার/অ্যাপ ডিভাইসে লগইন থাকতে পারবেন (১–৫)। ডিসপ্লেতে &ldquo;২ ডিভাইস&rdquo; লেখা থাকলেও ব্যাকএন্ড এই সীমা মেনে চলবে।
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-[#0b836c] text-white font-bold text-[10px] shrink-0">
+                    {toBengaliDigits(policyForm.max_devices_per_user)} ডিভাইস
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() =>
+                        setPolicyForm((p) => ({ ...p, max_devices_per_user: n }))
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        policyForm.max_devices_per_user === n
+                          ? "bg-[#0b836c] text-white border-[#0b836c] shadow-2xs"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-emerald-400"
+                      }`}
+                    >
+                      {toBengaliDigits(n)} ডিভাইস{n === 3 ? " (ডিফল্ট)" : ""}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={policyForm.max_devices_per_user}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(5, Number(e.target.value) || 1));
+                      setPolicyForm((p) => ({ ...p, max_devices_per_user: v }));
+                    }}
+                    className="w-16 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-center"
+                    aria-label="সর্বোচ্চ ডিভাইস সংখ্যা"
+                  />
+                </div>
+              </div>
+
               <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/60 cursor-pointer">
                 <div>
                   <span className="font-bold text-slate-800 block">
@@ -1777,10 +1831,29 @@ function UserResetsPageContent() {
                 />
               </label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">
-                    ৩০ দিনে অ্যাবিউজ সতর্কতা সীমা
+                    মাসিক সোয়াপ সীমা
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={policyForm.monthly_swap_limit ?? 2}
+                    onChange={(e) => {
+                      const v = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+                      setPolicyForm((p) => ({
+                        ...p,
+                        monthly_swap_limit: v,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">
+                    ৩০ দিনে অ্যাবিউজ সীমা
                   </label>
                   <input
                     type="number"

@@ -4336,8 +4336,19 @@ def admin_finance_products_endpoint(
         all_rows = report["all_filtered_items"]
         m = report["mode"]
         if m == "combos":
-            headers = ["ক্রমিক (#)", "কম্বো শিরোনাম", "বিক্রিত অর্ডার", "গ্রস মূল্য (BDT)", "ছাড় (BDT)", "নিট রেভিনিউ (BDT)"]
-            rows = [[i + 1, c["title"], c["units_sold"], c["gross_amount"], c["discount_amount"], c["revenue"]] for i, c in enumerate(all_rows)]
+            headers = [
+                "ক্রমিক (#)", "কম্বো শিরোনাম", "ইউনিক ক্রেতা/পাঠক", "বিক্রিত অর্ডার",
+                "রিফান্ড অর্ডার", "গ্রস মূল্য (BDT)", "ছাড় (BDT)", "বিক্রয় রেভিনিউ (BDT)",
+                "রিফান্ড (BDT)", "নিট রেভিনিউ (BDT)",
+            ]
+            rows = [
+                [
+                    i + 1, c["title"], c.get("unique_buyers", 0), c["units_sold"],
+                    c.get("refunded_orders_count", 0), c["gross_amount"], c["discount_amount"],
+                    c["revenue"], c.get("refunded_amount", "0.00"), c.get("net_revenue", c["revenue"]),
+                ]
+                for i, c in enumerate(all_rows)
+            ]
         elif m == "categories":
             headers = ["ক্রমিক (#)", "ক্যাটাগরি", "বই সংখ্যা", "বিক্রিত কপি", "গ্রস মূল্য (BDT)", "ছাড় (BDT)", "নিট রেভিনিউ (BDT)", "শেয়ার %"]
             rows = [[i + 1, c["name"], c["books_count"], c["units_sold"], c["gross_amount"], c["discount_amount"], c["revenue"], f"{c['share_percentage']}%"] for i, c in enumerate(all_rows)]
@@ -4345,9 +4356,86 @@ def admin_finance_products_endpoint(
             headers = ["ক্রমিক (#)", "লেখক", "বই সংখ্যা", "বিক্রিত কপি", "গ্রস মূল্য (BDT)", "নিট রেভিনিউ (BDT)", "রয়্যালটি হার (%)", "প্রদেয় রয়্যালটি (BDT)", "প্ল্যাটফর্ম শেয়ার (BDT)"]
             rows = [[i + 1, a["author_name"], a["books_count"], a["units_sold"], a["gross_amount"], a["revenue"], f"{a['royalty_rate']}%", a["royalty_payable"], a["platform_share"]] for i, a in enumerate(all_rows)]
         else:
-            headers = ["ক্রমিক (#)", "ই-বুক শিরোনাম", "ক্যাটাগরি", "লেখক", "বিক্রিত কপি", "গ্রস মূল্য (BDT)", "নিট রেভিনিউ (BDT)", "রয়্যালটি %", "রয়্যালটি (BDT)", "প্ল্যাটফর্ম নিট (BDT)"]
-            rows = [[i + 1, b["title"], b["category_name"], b["author_name"], b["units_sold"], b["gross_amount"], b["revenue"], f"{b['royalty_rate']}%", b["royalty_amount"], b["platform_net_revenue"]] for i, b in enumerate(all_rows)]
+            headers = [
+                "ক্রমিক (#)", "ই-বুক শিরোনাম", "ক্যাটাগরি", "লেখক", "ইউনিক ক্রেতা/পাঠক",
+                "বিক্রিত কপি", "রিফান্ড অর্ডার", "গ্রস মূল্য (BDT)", "ছাড় (BDT)",
+                "বিক্রয় রেভিনিউ (BDT)", "রিফান্ড (BDT)", "নিট রেভিনিউ (BDT)",
+                "রয়্যালটি %", "রয়্যালটি (BDT)", "প্ল্যাটফর্ম নিট (BDT)",
+            ]
+            rows = [
+                [
+                    i + 1, b["title"], b["category_name"], b["author_name"],
+                    b.get("unique_buyers", 0), b["units_sold"], b.get("refunded_orders_count", 0),
+                    b["gross_amount"], b.get("discount_amount", "0.00"), b["revenue"],
+                    b.get("refunded_amount", "0.00"), b.get("net_revenue", b["revenue"]),
+                    f"{b['royalty_rate']}%", b["royalty_amount"], b["platform_net_revenue"],
+                ]
+                for i, b in enumerate(all_rows)
+            ]
         return render_csv_response(f"porasuna_finance_products_{m}_{report['period']}", headers, rows)
+
+    report.pop("all_filtered_items", None)
+    return build_success_envelope(report, request=request)
+
+
+@router.get("/admin/finance/products/buyers", summary="Detailed buyer/reader list for a specific book or combo with CSV export")
+def admin_finance_product_buyers_endpoint(
+    request,
+    mode: str,
+    item_id: str,
+    period: Optional[str] = "all",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
+    include_refunded: bool = False,
+    page: int = 1,
+    page_size: int = 25,
+    export: Optional[str] = None,
+):
+    check_capability(request, "finance.view_and_refund")
+    from apps.commerce.finance import get_product_buyers_report, render_csv_response
+
+    report = get_product_buyers_report(
+        mode=mode,
+        item_id=item_id,
+        period=period or "all",
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        include_refunded=bool(include_refunded),
+        page=page,
+        page_size=page_size,
+    )
+    if (export or "").strip().lower() == "csv":
+        all_rows = report["all_filtered_items"]
+        headers = [
+            "ক্রমিক (#)", "অর্ডার নং", "স্ট্যাটাস", "পাঠকের নাম", "ইমেইল", "মোবাইল নম্বর",
+            "গ্রস মূল্য (BDT)", "ছাড় (BDT)", "পরিশোধিত (BDT)", "রিফান্ড (BDT)", "নিট (BDT)",
+            "কুপন", "গেটওয়ে", "TrxID", "সেন্ডার নম্বর", "অর্ডারের ধরন", "তারিখ ও সময়",
+        ]
+        rows = [
+            [
+                i + 1,
+                r["order_number"],
+                r["order_status"],
+                r["customer_name"],
+                r["email"],
+                r["phone"],
+                r["gross_amount"],
+                r["discount_amount"],
+                r["paid_amount"],
+                r["refunded_amount"],
+                r["net_amount"],
+                r["coupon_code"],
+                r["gateway_label"],
+                r["transaction_id"],
+                r["sender_phone"],
+                f"কম্বো: {r['combo_title']}" if r["is_combo_order"] and r["combo_title"] else ("কম্বো" if r["is_combo_order"] else "একক বই"),
+                r["purchased_at_display"],
+            ]
+            for i, r in enumerate(all_rows)
+        ]
+        return render_csv_response(f"porasuna_buyers_{report['mode']}_{item_id[:8]}_{report['period']}", headers, rows)
 
     report.pop("all_filtered_items", None)
     return build_success_envelope(report, request=request)

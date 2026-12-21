@@ -140,9 +140,13 @@ export interface TopBook {
   author_id: string;
   author_name: string;
   units_sold: number;
+  unique_buyers?: number;
   gross_amount: string;
   discount_amount: string;
   revenue: string;
+  refunded_amount?: string;
+  refunded_orders_count?: number;
+  net_revenue?: string;
   royalty_rate: number;
   royalty_amount: string;
   platform_net_revenue: string;
@@ -152,9 +156,13 @@ export interface ComboSaleRow {
   id: string;
   title: string;
   units_sold: number;
+  unique_buyers?: number;
   gross_amount: string;
   discount_amount: string;
   revenue: string;
+  refunded_amount?: string;
+  refunded_orders_count?: number;
+  net_revenue?: string;
 }
 
 export interface CategorySaleRow {

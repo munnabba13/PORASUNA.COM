@@ -5055,6 +5055,239 @@ class Phase5MobileOrderEnrichmentTestCase(TestCase):
         self.assertEqual(comm.commission_amount, Decimal("75.00"))
 
 
+class ProductAndComboBuyersReportTestCase(TestCase):
+    """Tests book-wise and combo-wise sales, revenue, unique buyers, buyer list & CSV export."""
+
+    def setUp(self):
+        from apps.ebooks.models import EBookAuthor, EBookCategory, EBookCombo
+
+        self.admin_user = User.objects.create_superuser(
+            email="buyers_admin@porasuna.com",
+            password="AdminPassword123!",
+            first_name="Admin",
+            last_name="Finance",
+        )
+        self.admin_token = AuthService.login(
+            identifier=self.admin_user.email,
+            password="AdminPassword123!",
+            fingerprint="fp_buyers_admin_01",
+        )["access_token"]
+
+        self.buyer1 = User.objects.create_user(
+            email="reader1@porasuna.com",
+            phone="01711111111",
+            password="StrongPassword123!",
+            first_name="Arif",
+            last_name="Hasan",
+        )
+        self.buyer1_token = AuthService.login(
+            identifier=self.buyer1.email,
+            password="StrongPassword123!",
+            fingerprint="fp_buyers_reader_01",
+        )["access_token"]
+
+        self.buyer2 = User.objects.create_user(
+            email="reader2@porasuna.com",
+            phone="01822222222",
+            password="StrongPassword123!",
+            first_name="Nadia",
+            last_name="Islam",
+        )
+
+        self.category = EBookCategory.objects.create(name="SSC Math", slug="ssc-math-buyers")
+        self.author = EBookAuthor.objects.create(name="Munna Sir", slug="munna-sir-buyers", is_active=True)
+        self.book1 = EBook.objects.create(
+            title="General Math CQ",
+            slug="general-math-cq-buyers",
+            category=self.category,
+            author=self.author,
+            regular_price=Decimal("500.00"),
+            sale_price=Decimal("400.00"),
+            total_pages=200,
+            status="PUBLISHED",
+        )
+        self.book2 = EBook.objects.create(
+            title="Higher Math MCQ",
+            slug="higher-math-mcq-buyers",
+            category=self.category,
+            author=self.author,
+            regular_price=Decimal("300.00"),
+            sale_price=Decimal("250.00"),
+            total_pages=150,
+            status="PUBLISHED",
+        )
+        self.combo = EBookCombo.objects.create(
+            title="SSC Full Math Combo",
+            slug="ssc-full-math-combo-buyers",
+            combo_price=Decimal("550.00"),
+            is_active=True,
+        )
+        self.combo.ebooks.add(self.book1, self.book2)
+
+        now = timezone.now()
+        # Book 1 bought by buyer1 (completed, partial refund 50) & buyer2 (completed)
+        o1 = Order.objects.create(
+            order_number="ORD-BUY-B1-1",
+            user=self.buyer1,
+            order_status="COMPLETED",
+            subtotal_amount=Decimal("500.00"),
+            discount_amount=Decimal("100.00"),
+            payable_amount=Decimal("400.00"),
+            completed_at=now,
+        )
+        OrderItem.objects.create(order=o1, ebook=self.book1, unit_price=Decimal("500.00"), final_price=Decimal("400.00"))
+        p1 = Payment.objects.create(
+            order=o1, gateway="bkash", payment_id="PAY-BUY-1", transaction_id="TRXBUY001",
+            amount=Decimal("400.00"), status="SUCCESS", verified_at=now,
+        )
+        Refund.objects.create(
+            order=o1, payment=p1, amount=Decimal("50.00"), reason="Partial",
+            status="COMPLETED", approved_by=self.admin_user,
+        )
+
+        o2 = Order.objects.create(
+            order_number="ORD-BUY-B1-2",
+            user=self.buyer2,
+            order_status="COMPLETED",
+            subtotal_amount=Decimal("500.00"),
+            discount_amount=Decimal("100.00"),
+            payable_amount=Decimal("400.00"),
+            completed_at=now,
+        )
+        OrderItem.objects.create(order=o2, ebook=self.book1, unit_price=Decimal("500.00"), final_price=Decimal("400.00"))
+        Payment.objects.create(
+            order=o2, gateway="manual_nagad", payment_id="PAY-BUY-2", transaction_id="TRXBUY002",
+            sender_phone="01822222222", amount=Decimal("400.00"), status="SUCCESS", verified_at=now,
+        )
+
+        # Book 1 refunded order by buyer2
+        o3 = Order.objects.create(
+            order_number="ORD-BUY-B1-REF",
+            user=self.buyer2,
+            order_status="REFUNDED",
+            subtotal_amount=Decimal("500.00"),
+            discount_amount=Decimal("0.00"),
+            payable_amount=Decimal("500.00"),
+            completed_at=now,
+        )
+        OrderItem.objects.create(order=o3, ebook=self.book1, unit_price=Decimal("500.00"), final_price=Decimal("500.00"))
+
+        # Combo bought twice by buyer1 -> units_sold=2, unique_buyers=1
+        oc1 = Order.objects.create(
+            order_number="ORD-BUY-C1-1",
+            user=self.buyer1,
+            combo=self.combo,
+            combo_title=self.combo.title,
+            order_status="COMPLETED",
+            subtotal_amount=Decimal("650.00"),
+            discount_amount=Decimal("100.00"),
+            payable_amount=Decimal("550.00"),
+            completed_at=now,
+        )
+        Payment.objects.create(
+            order=oc1, gateway="bkash", payment_id="PAY-COMBO-1", transaction_id="TRXCMB001",
+            amount=Decimal("550.00"), status="SUCCESS", verified_at=now,
+        )
+        oc2 = Order.objects.create(
+            order_number="ORD-BUY-C1-2",
+            user=self.buyer1,
+            combo=self.combo,
+            combo_title=self.combo.title,
+            order_status="COMPLETED",
+            subtotal_amount=Decimal("650.00"),
+            discount_amount=Decimal("150.00"),
+            payable_amount=Decimal("500.00"),
+            completed_at=now,
+        )
+        Payment.objects.create(
+            order=oc2, gateway="manual_bkash", payment_id="PAY-COMBO-2", transaction_id="TRXCMB002",
+            sender_phone="01711111111", amount=Decimal("500.00"), status="SUCCESS", verified_at=now,
+        )
+
+    def test_products_report_and_buyers_endpoint_books_and_combos(self):
+        admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.admin_token}"}
+        user_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.buyer1_token}"}
+
+        # Non-admin blocked
+        denied = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=books&item_id={self.book1.id}",
+            **user_hdr,
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        # Books report includes unique_buyers, partial refund & refunded order count
+        res_books = self.client.get("/api/v1/admin/finance/products?mode=books&period=all", **admin_hdr)
+        self.assertEqual(res_books.status_code, 200)
+        b_data = res_books.json()["data"]
+        self.assertEqual(b_data["mode_summary"]["unique_buyers"], 2)
+        b_row = next(x for x in b_data["items"] if x["id"] == str(self.book1.id))
+        self.assertEqual(b_row["units_sold"], 2)
+        self.assertEqual(b_row["unique_buyers"], 2)
+        self.assertEqual(Decimal(b_row["refunded_amount"]), Decimal("50.00"))
+        self.assertEqual(b_row["refunded_orders_count"], 1)
+        self.assertEqual(Decimal(b_row["net_revenue"]), Decimal("750.00"))
+
+        # Book buyers list (default completed only)
+        res_bb = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=books&item_id={self.book1.id}",
+            **admin_hdr,
+        )
+        self.assertEqual(res_bb.status_code, 200)
+        bb = res_bb.json()["data"]
+        self.assertEqual(bb["summary"]["completed_orders"], 2)
+        self.assertEqual(bb["summary"]["unique_buyers"], 2)
+        self.assertEqual(Decimal(bb["summary"]["net_revenue"]), Decimal("750.00"))
+        emails = {r["email"] for r in bb["items"]}
+        self.assertEqual(emails, {"reader1@porasuna.com", "reader2@porasuna.com"})
+
+        # Include refunded shows 3 orders
+        res_bb_all = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=books&item_id={self.book1.id}&include_refunded=true",
+            **admin_hdr,
+        )
+        self.assertEqual(res_bb_all.json()["data"]["summary"]["total_orders"], 3)
+        self.assertEqual(res_bb_all.json()["data"]["summary"]["refunded_orders"], 1)
+
+        # Search filter on buyers
+        res_bb_q = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=books&item_id={self.book1.id}&search=Nadia",
+            **admin_hdr,
+        )
+        self.assertEqual(len(res_bb_q.json()["data"]["items"]), 1)
+        self.assertEqual(res_bb_q.json()["data"]["items"][0]["phone"], "01822222222")
+
+        # Combos report: 2 orders by same user -> unique_buyers == 1
+        res_combos = self.client.get("/api/v1/admin/finance/products?mode=combos&period=all", **admin_hdr)
+        self.assertEqual(res_combos.status_code, 200)
+        c_data = res_combos.json()["data"]
+        self.assertEqual(c_data["mode_summary"]["unique_buyers"], 1)
+        c_row = next(x for x in c_data["items"] if x["id"] == str(self.combo.id))
+        self.assertEqual(c_row["units_sold"], 2)
+        self.assertEqual(c_row["unique_buyers"], 1)
+        self.assertEqual(Decimal(c_row["net_revenue"]), Decimal("1050.00"))
+
+        # Combo buyers list + CSV export
+        res_cb = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=combos&item_id={self.combo.id}",
+            **admin_hdr,
+        )
+        self.assertEqual(res_cb.status_code, 200)
+        cb = res_cb.json()["data"]
+        self.assertEqual(cb["summary"]["completed_orders"], 2)
+        self.assertEqual(cb["summary"]["unique_buyers"], 1)
+
+        res_csv = self.client.get(
+            f"/api/v1/admin/finance/products/buyers?mode=combos&item_id={self.combo.id}&export=csv",
+            **admin_hdr,
+        )
+        self.assertEqual(res_csv.status_code, 200)
+        self.assertIn("text/csv", res_csv["Content-Type"])
+        csv_text = res_csv.content.decode("utf-8-sig")
+        self.assertIn("reader1@porasuna.com", csv_text)
+        self.assertIn("ORD-BUY-C1-1", csv_text)
+
+
+
 
 
 

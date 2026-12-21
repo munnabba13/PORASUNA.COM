@@ -310,7 +310,7 @@ class GlobalAuthSetting(models.Model):
             "monthly_abuse_threshold": _clamp_int(cfg.get("monthly_abuse_threshold"), 3, 2, 20),
             "monthly_swap_limit": _clamp_int(cfg.get("monthly_swap_limit"), 2, 1, 20),
             "require_reason_min_length": _clamp_int(cfg.get("require_reason_min_length"), 5, 3, 100),
-            "max_devices_per_user": _clamp_int(cfg.get("max_devices_per_user"), 2, 1, 5),
+            "max_devices_per_user": _clamp_int(cfg.get("max_devices_per_user"), 3, 1, 5),
         }
 
 

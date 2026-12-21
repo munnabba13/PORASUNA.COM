@@ -531,6 +531,7 @@ export interface ResetPolicy {
   allow_staff_reset: boolean;
   require_otp_verification: boolean;
   monthly_abuse_threshold: number;
+  monthly_swap_limit?: number;
   require_reason_min_length: number;
   max_devices_per_user: number;
 }

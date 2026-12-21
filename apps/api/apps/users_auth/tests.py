@@ -66,10 +66,21 @@ class PorasunaAuthPhase3TestCase(TestCase):
 
     def test_smart_two_device_lock_and_swap_challenge_lifecycle(self):
         """
-        Verification of the Golden Invariant (PRD §5.3 & Architecture §4.2):
-        Maximum 2 concurrent active devices per customer account.
-        Tests 1 through 5.
+        Verification of configurable 2-device lock mode via GlobalAuthSetting
+        (backend default is now 3 devices; admins can set 2/3/4/5 from policy).
         """
+        from apps.users_auth.models import GlobalAuthSetting
+        GlobalAuthSetting.set_setting(
+            "device_reset_policy",
+            {
+                "allow_staff_reset": True,
+                "require_otp_verification": False,
+                "monthly_abuse_threshold": 3,
+                "monthly_swap_limit": 2,
+                "require_reason_min_length": 5,
+                "max_devices_per_user": 2,
+            },
+        )
         fp_device_a = "fp_device_a_hash_11111111111111111111111111111111111111111111"
         fp_device_b = "fp_device_b_hash_22222222222222222222222222222222222222222222"
         fp_device_c = "fp_device_c_hash_33333333333333333333333333333333333333333333"
@@ -2252,18 +2263,23 @@ class PhaseASecurityHardeningTestCase(TestCase):
         ref_resp = self.client.get("/api/v1/auth/me", HTTP_AUTHORIZATION=f"Bearer {login_res['refresh_token']}")
         self.assertEqual(ref_resp.status_code, 401)
 
-        # Hit 409 conflict to obtain pending_login_token -> must be rejected on /auth/me
+        # Hit 409 conflict (backend default is 3 devices) to obtain pending_login_token -> must be rejected on /auth/me
         AuthService.login(
             identifier=self.user.email,
             password="StrongUser@2026",
             fingerprint="fp_tok_2",
+        )
+        AuthService.login(
+            identifier=self.user.email,
+            password="StrongUser@2026",
+            fingerprint="fp_tok_3",
         )
         resp_409 = self.client.post(
             "/api/v1/auth/login",
             data=json.dumps({
                 "identifier": self.user.email,
                 "password": "StrongUser@2026",
-                "device_fingerprint": "fp_tok_3",
+                "device_fingerprint": "fp_tok_4",
             }),
             content_type="application/json",
         )
@@ -3860,6 +3876,7 @@ class Phase2MobileAuthEnhancementsTestCase(TestCase):
     def test_cross_platform_web_plus_mobile_device_lock_and_swap_with_device_type(self):
         fp_web = "1" * 64
         fp_android = "2" * 64
+        fp_desktop = "4" * 64
         fp_ios = "3" * 64
 
         res_web = self.client.post(
@@ -3890,11 +3907,25 @@ class Phase2MobileAuthEnhancementsTestCase(TestCase):
         self.assertEqual(res_android.status_code, 200)
         android_dev_id = res_android.json()["data"]["device_id"]
 
+        # 3rd login succeeds under the new backend default 3-device lock
+        res_desktop = self.client.post(
+            "/api/v1/auth/login",
+            data=json.dumps({
+                "identifier": "phase2_student@porasuna.com",
+                "password": "StrongPassword123!",
+                "device_fingerprint": fp_desktop,
+                "device_type": "WEB",
+            }),
+            content_type="application/json",
+            HTTP_X_DEVICE_NAME="Chrome on Laptop",
+        )
+        self.assertEqual(res_desktop.status_code, 200)
+
         # Verify distinct slots & device types in DB
         self.assertEqual(UserDevice.objects.get(id=web_dev_id).device_type, "WEB")
         self.assertEqual(UserDevice.objects.get(id=android_dev_id).device_type, "ANDROID")
 
-        # 3rd login (iOS) triggers 409 DEVICE_LIMIT_EXCEEDED
+        # 4th login (iOS) triggers 409 DEVICE_LIMIT_EXCEEDED with max_devices=3
         res_ios_409 = self.client.post(
             "/api/v1/auth/login",
             data=json.dumps({
@@ -3909,6 +3940,7 @@ class Phase2MobileAuthEnhancementsTestCase(TestCase):
         self.assertEqual(res_ios_409.status_code, 409)
         body_409 = res_ios_409.json()
         self.assertEqual(body_409["error"]["code"], "DEVICE_LIMIT_EXCEEDED")
+        self.assertEqual(body_409["error"]["details"]["max_devices"], 3)
         pending_token = body_409["error"]["details"]["pending_login_token"]
 
         # Swap out Web slot cleanly with explicit device_type="IOS"

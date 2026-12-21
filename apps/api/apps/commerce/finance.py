@@ -835,11 +835,69 @@ def _compute_product_breakdowns(
         )
         .annotate(
             units_sold=models.Count("id"),
+            unique_buyers=models.Count("order__user", distinct=True),
             gross_amount=models.Sum("unit_price"),
             revenue=models.Sum("final_price"),
         )
         .order_by("-revenue", "-units_sold")
     )
+
+    # Precompute partial refunds attributed to completed orders containing each book (no N+1)
+    book_partial_refunds: Dict[str, Decimal] = {}
+    book_order_ids = list(items_qs.values_list("order_id", flat=True).distinct())
+    if book_order_ids:
+        order_refund_rows = (
+            Refund.objects.filter(order_id__in=book_order_ids, status="COMPLETED")
+            .values("order_id")
+            .annotate(total=models.Sum("amount"))
+        )
+        refund_by_order = {
+            r["order_id"]: (r["total"] or Decimal("0.00"))
+            for r in order_refund_rows
+            if (r["total"] or Decimal("0.00")) > 0
+        }
+        if refund_by_order:
+            items_in_ref_orders = list(
+                items_qs.filter(order_id__in=list(refund_by_order.keys())).values(
+                    "order_id", "ebook_id", "final_price"
+                )
+            )
+            order_items_grouped: Dict[Any, List[Dict[str, Any]]] = {}
+            for row in items_in_ref_orders:
+                order_items_grouped.setdefault(row["order_id"], []).append(row)
+            for oid, ref_amt in refund_by_order.items():
+                rows_for_ord = order_items_grouped.get(oid, [])
+                if not rows_for_ord:
+                    continue
+                total_final = sum((r["final_price"] or Decimal("0.00")) for r in rows_for_ord)
+                count_items = len(rows_for_ord)
+                for r in rows_for_ord:
+                    fp = r["final_price"] or Decimal("0.00")
+                    if total_final > 0:
+                        share = (ref_amt * fp / total_final).quantize(Decimal("0.01"))
+                    else:
+                        share = (ref_amt / Decimal(str(count_items))).quantize(Decimal("0.01"))
+                    if fp > 0 and share > fp:
+                        share = fp
+                    bid_key = str(r["ebook_id"])
+                    book_partial_refunds[bid_key] = book_partial_refunds.get(bid_key, Decimal("0.00")) + share
+
+    # Count fully refunded orders per book within the same effective date window (if inferable)
+    book_refunded_counts: Dict[str, int] = {}
+    book_window_bounds = (
+        getattr(items_qs, "_porasuna_start_dt", None),
+        getattr(items_qs, "_porasuna_end_dt", None),
+    )
+    refunded_items_qs = _apply_dt_window(
+        OrderItem.objects.filter(order__order_status="REFUNDED").annotate(
+            effective_at=Coalesce("order__completed_at", "order__created_at")
+        ),
+        "effective_at",
+        book_window_bounds[0],
+        book_window_bounds[1],
+    )
+    for r in refunded_items_qs.values("ebook_id").annotate(cnt=models.Count("id")):
+        book_refunded_counts[str(r["ebook_id"])] = int(r["cnt"] or 0)
 
     top_books: List[Dict[str, Any]] = []
     cat_acc: Dict[str, Dict[str, Any]] = {}
@@ -854,9 +912,13 @@ def _compute_product_breakdowns(
         auth_id = str(b["ebook__author__id"]) if b["ebook__author__id"] else "unknown"
         auth_name = b["ebook__author__name"] or "অজানা লেখক"
         units = int(b["units_sold"] or 0)
+        uniq_buyers = int(b["unique_buyers"] or 0)
         gross = b["gross_amount"] or Decimal("0.00")
         rev = b["revenue"] or Decimal("0.00")
         disc = max(Decimal("0.00"), gross - rev)
+        ref_amt = book_partial_refunds.get(bid, Decimal("0.00")).quantize(Decimal("0.01"))
+        net_rev = max(Decimal("0.00"), rev - ref_amt).quantize(Decimal("0.01"))
+        ref_ord_cnt = book_refunded_counts.get(bid, 0)
 
         rate = float(overrides.get(auth_id, def_royalty))
         royalty_amt = (rev * Decimal(str(rate)) / Decimal("100")).quantize(Decimal("0.01"))
@@ -873,9 +935,13 @@ def _compute_product_breakdowns(
             "author_id": auth_id,
             "author_name": auth_name,
             "units_sold": units,
+            "unique_buyers": uniq_buyers,
             "gross_amount": str(gross),
             "discount_amount": str(disc),
             "revenue": str(rev),
+            "refunded_amount": str(ref_amt),
+            "refunded_orders_count": ref_ord_cnt,
+            "net_revenue": str(net_rev),
             "royalty_rate": round(rate, 2),
             "royalty_amount": str(royalty_amt),
             "platform_net_revenue": str(platform_net),
@@ -948,23 +1014,58 @@ def _compute_product_breakdowns(
         combo_orders_qs.values("combo__id", "combo_title", "combo__title")
         .annotate(
             units_sold=models.Count("id"),
+            unique_buyers=models.Count("user", distinct=True),
             gross_amount=models.Sum("subtotal_amount"),
             discount_amount=models.Sum("discount_amount"),
             revenue=models.Sum("payable_amount"),
         )
         .order_by("-revenue", "-units_sold")
     )
-    combo_sales = [
-        {
-            "id": str(c["combo__id"]),
+    combo_partial_refunds: Dict[str, Decimal] = {}
+    combo_order_ids = list(combo_orders_qs.values_list("id", flat=True))
+    if combo_order_ids:
+        for r in (
+            Refund.objects.filter(order_id__in=combo_order_ids, status="COMPLETED")
+            .values("order__combo_id")
+            .annotate(total=models.Sum("amount"))
+        ):
+            cid_key = str(r["order__combo_id"])
+            combo_partial_refunds[cid_key] = (r["total"] or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    combo_window_bounds = (
+        getattr(combo_orders_qs, "_porasuna_start_dt", None),
+        getattr(combo_orders_qs, "_porasuna_end_dt", None),
+    )
+    combo_refunded_counts: Dict[str, int] = {}
+    refunded_combos_qs = _apply_dt_window(
+        Order.objects.filter(order_status="REFUNDED", combo__isnull=False).annotate(
+            effective_at=Coalesce("completed_at", "created_at")
+        ),
+        "effective_at",
+        combo_window_bounds[0],
+        combo_window_bounds[1],
+    )
+    for r in refunded_combos_qs.values("combo_id").annotate(cnt=models.Count("id")):
+        combo_refunded_counts[str(r["combo_id"])] = int(r["cnt"] or 0)
+
+    combo_sales = []
+    for c in combo_sales_qs:
+        cid = str(c["combo__id"])
+        rev = (c["revenue"] or Decimal("0.00")).quantize(Decimal("0.01"))
+        ref_amt = combo_partial_refunds.get(cid, Decimal("0.00")).quantize(Decimal("0.01"))
+        net_rev = max(Decimal("0.00"), rev - ref_amt).quantize(Decimal("0.01"))
+        combo_sales.append({
+            "id": cid,
             "title": c["combo_title"] or c["combo__title"] or "কম্বো প্যাকেজ",
-            "units_sold": c["units_sold"] or 0,
+            "units_sold": int(c["units_sold"] or 0),
+            "unique_buyers": int(c["unique_buyers"] or 0),
             "gross_amount": str(c["gross_amount"] or Decimal("0.00")),
             "discount_amount": str(c["discount_amount"] or Decimal("0.00")),
-            "revenue": str(c["revenue"] or Decimal("0.00")),
-        }
-        for c in combo_sales_qs
-    ]
+            "revenue": str(rev),
+            "refunded_amount": str(ref_amt),
+            "refunded_orders_count": combo_refunded_counts.get(cid, 0),
+            "net_revenue": str(net_rev),
+        })
 
     return top_books, combo_sales, category_sales, author_royalties, total_royalties.quantize(Decimal("0.01"))
 
@@ -1068,6 +1169,8 @@ def compute_financial_summary(
         start_dt,
         end_dt,
     )
+    items_qs._porasuna_start_dt = start_dt
+    items_qs._porasuna_end_dt = end_dt
     combo_orders_qs = _apply_dt_window(
         Order.objects.filter(order_status="COMPLETED", combo__isnull=False).annotate(
             effective_at=Coalesce("completed_at", "created_at")
@@ -1076,6 +1179,8 @@ def compute_financial_summary(
         start_dt,
         end_dt,
     )
+    combo_orders_qs._porasuna_start_dt = start_dt
+    combo_orders_qs._porasuna_end_dt = end_dt
     single_orders_qs = _apply_dt_window(
         Order.objects.filter(order_status="COMPLETED", combo__isnull=True).annotate(
             effective_at=Coalesce("completed_at", "created_at")
@@ -1540,6 +1645,48 @@ def get_paginated_products_report(
             if not q or q in b["title"].lower() or q in b["author_name"].lower() or q in b["category_name"].lower()
         ]
 
+    # Mode-level reconciled summary across all filtered items (with true distinct buyer count)
+    now = timezone.now()
+    _, start_dt, end_dt, _, _ = _resolve_period_bounds(period, now, start_date, end_date)
+    total_units = sum(int(x.get("units_sold", 0) or 0) for x in items)
+    total_gross = sum((_to_decimal(x.get("gross_amount")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_disc = sum((_to_decimal(x.get("discount_amount")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_rev = sum((_to_decimal(x.get("revenue")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_ref = sum((_to_decimal(x.get("refunded_amount")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+    total_net = max(Decimal("0.00"), total_rev - total_ref).quantize(Decimal("0.01"))
+    total_ref_orders = sum(int(x.get("refunded_orders_count", 0) or 0) for x in items)
+    total_royalty = Decimal("0.00")
+    total_platform = Decimal("0.00")
+    distinct_buyers = 0
+
+    if m == "books":
+        total_royalty = sum((_to_decimal(x.get("royalty_amount")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+        total_platform = sum((_to_decimal(x.get("platform_net_revenue")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+        matched_ids = [x["id"] for x in items if x.get("id")]
+        if matched_ids:
+            distinct_buyers = _apply_dt_window(
+                OrderItem.objects.filter(order__order_status="COMPLETED", ebook_id__in=matched_ids).annotate(
+                    effective_at=Coalesce("order__completed_at", "order__created_at")
+                ),
+                "effective_at",
+                start_dt,
+                end_dt,
+            ).values("order__user_id").distinct().count()
+    elif m == "combos":
+        matched_ids = [x["id"] for x in items if x.get("id")]
+        if matched_ids:
+            distinct_buyers = _apply_dt_window(
+                Order.objects.filter(order_status="COMPLETED", combo_id__in=matched_ids).annotate(
+                    effective_at=Coalesce("completed_at", "created_at")
+                ),
+                "effective_at",
+                start_dt,
+                end_dt,
+            ).values("user_id").distinct().count()
+    elif m == "authors":
+        total_royalty = sum((_to_decimal(x.get("royalty_payable")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+        total_platform = sum((_to_decimal(x.get("platform_share")) for x in items), Decimal("0.00")).quantize(Decimal("0.01"))
+
     sliced, pagination = _paginate_list(items, page, page_size)
     return {
         "period": summary["period"],
@@ -1553,8 +1700,306 @@ def get_paginated_products_report(
             "categories": len(summary["category_sales"]),
             "authors": len(summary["author_royalties"]),
         },
+        "mode_summary": {
+            "records_count": len(items),
+            "units_sold": total_units,
+            "unique_buyers": distinct_buyers,
+            "gross_amount": str(total_gross),
+            "discount_amount": str(total_disc),
+            "revenue": str(total_rev),
+            "refunded_amount": str(total_ref),
+            "refunded_orders_count": total_ref_orders,
+            "net_revenue": str(total_net),
+            "royalty_amount": str(total_royalty),
+            "platform_net_revenue": str(total_platform),
+        },
         "items": sliced,
         "all_filtered_items": items,
+        "pagination": pagination,
+    }
+
+
+def _pick_primary_payment(payments: List[Payment]) -> Optional[Payment]:
+    if not payments:
+        return None
+    for st in ("SUCCESS", "REFUNDED", "PROCESSING", "SUBMITTED", "PENDING"):
+        found = next((p for p in payments if p.status == st), None)
+        if found:
+            return found
+    return payments[0]
+
+
+def get_product_buyers_report(
+    mode: str,
+    item_id: str,
+    period: str = "all",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    search: Optional[str] = None,
+    include_refunded: bool = False,
+    page: int = 1,
+    page_size: int = 25,
+) -> Dict[str, Any]:
+    """
+    Returns detailed buyer/reader list and reconciled revenue summary for a single
+    e-book (mode='books') or combo bundle (mode='combos').
+    """
+    import uuid as _uuid
+    from apps.ebooks.models import EBook, EBookCombo
+
+    m = (mode or "").strip().lower()
+    if m not in ("books", "combos"):
+        raise PorasunaException(
+            code="INVALID_PRODUCT_MODE",
+            message="পণ্য মোড অবশ্যই books অথবা combos হতে হবে।",
+            status=400,
+        )
+
+    try:
+        parsed_id = _uuid.UUID(str(item_id).strip())
+    except (ValueError, TypeError, AttributeError):
+        raise PorasunaException(
+            code="INVALID_PRODUCT_ID",
+            message="অবৈধ বই বা কম্বো আইডি।",
+            status=400,
+        )
+
+    now = timezone.now()
+    norm_period, start_dt, end_dt, start_str, end_str = _resolve_period_bounds(period, now, start_date, end_date)
+    allowed_statuses = ["COMPLETED", "REFUNDED"] if include_refunded else ["COMPLETED"]
+    q = (search or "").strip().lower()
+
+    rows: List[Dict[str, Any]] = []
+    product_meta: Dict[str, Any] = {}
+
+    if m == "books":
+        ebook = EBook.objects.select_related("author", "category").filter(id=parsed_id).first()
+        if not ebook:
+            raise PorasunaException(
+                code="PRODUCT_NOT_FOUND",
+                message="নির্বাচিত ই-বুকটি পাওয়া যায়নি।",
+                status=404,
+            )
+        product_meta = {
+            "id": str(ebook.id),
+            "mode": "books",
+            "title": ebook.title,
+            "author_name": ebook.author.name if ebook.author else "অজানা লেখক",
+            "category_name": ebook.category.name if ebook.category else "অনির্ধারিত ক্যাটাগরি",
+        }
+        items_qs = (
+            _apply_dt_window(
+                OrderItem.objects.filter(
+                    ebook_id=parsed_id,
+                    order__order_status__in=allowed_statuses,
+                ).annotate(
+                    effective_at=Coalesce("order__completed_at", "order__created_at")
+                ),
+                "effective_at",
+                start_dt,
+                end_dt,
+            )
+            .select_related("order", "order__user", "order__coupon", "order__combo")
+            .prefetch_related("order__payments", "order__refunds", "order__items")
+            .order_by("-effective_at")
+        )
+        for oi in items_qs:
+            ord_obj = oi.order
+            usr = ord_obj.user
+            full_name = f"{usr.first_name or ''} {usr.last_name or ''}".strip() if usr else ""
+            if not full_name:
+                full_name = (usr.email or usr.phone or "পাঠক") if usr else "পাঠক"
+            email = (usr.email or "") if usr else ""
+            phone = (usr.phone or "") if usr else ""
+            pay = _pick_primary_payment(list(ord_obj.payments.all()))
+            gw_key = pay.gateway if pay else ""
+            gw_label = GATEWAY_DISPLAY_MAP.get(gw_key, gw_key or "—")
+            trx_id = (pay.transaction_id or "") if pay else ""
+            sender_phone = (pay.sender_phone or "") if pay else ""
+            coupon_code = ord_obj.coupon.code if ord_obj.coupon else ""
+
+            gross = (oi.unit_price or Decimal("0.00")).quantize(Decimal("0.01"))
+            paid = (oi.final_price or Decimal("0.00")).quantize(Decimal("0.01"))
+            disc = max(Decimal("0.00"), gross - paid).quantize(Decimal("0.01"))
+
+            ord_refund_total = sum(
+                (r.amount or Decimal("0.00") for r in ord_obj.refunds.all() if r.status == "COMPLETED"),
+                Decimal("0.00"),
+            )
+            if ord_obj.order_status == "REFUNDED":
+                ref_amt = paid
+            elif ord_refund_total > 0:
+                sibs = list(ord_obj.items.all())
+                total_fp = sum((s.final_price or Decimal("0.00")) for s in sibs)
+                if total_fp > 0:
+                    ref_amt = (ord_refund_total * paid / total_fp).quantize(Decimal("0.01"))
+                else:
+                    ref_amt = (ord_refund_total / Decimal(str(max(1, len(sibs))))).quantize(Decimal("0.01"))
+                if paid > 0 and ref_amt > paid:
+                    ref_amt = paid
+            else:
+                ref_amt = Decimal("0.00")
+
+            net_amt = max(Decimal("0.00"), paid - ref_amt).quantize(Decimal("0.01"))
+            eff_dt = ord_obj.completed_at or ord_obj.created_at
+            local_eff = timezone.localtime(eff_dt) if eff_dt else None
+
+            row = {
+                "order_id": str(ord_obj.id),
+                "order_number": ord_obj.order_number,
+                "order_status": ord_obj.order_status,
+                "user_id": str(usr.id) if usr else "",
+                "customer_name": full_name,
+                "email": email,
+                "phone": phone,
+                "gross_amount": str(gross),
+                "discount_amount": str(disc),
+                "paid_amount": str(paid),
+                "refunded_amount": str(ref_amt),
+                "net_amount": str(net_amt),
+                "coupon_code": coupon_code,
+                "payment_gateway": gw_key,
+                "gateway_label": gw_label,
+                "transaction_id": trx_id,
+                "sender_phone": sender_phone,
+                "is_combo_order": bool(ord_obj.combo_id),
+                "combo_title": ord_obj.combo_title or (ord_obj.combo.title if ord_obj.combo else ""),
+                "purchased_at": eff_dt.isoformat() if eff_dt else "",
+                "purchased_at_display": local_eff.strftime("%d %b %Y, %I:%M %p") if local_eff else "—",
+            }
+            if q:
+                hay = " ".join([
+                    row["customer_name"], row["email"], row["phone"],
+                    row["order_number"], row["transaction_id"],
+                    row["sender_phone"], row["coupon_code"], row["combo_title"],
+                ]).lower()
+                if q not in hay:
+                    continue
+            rows.append(row)
+    else:
+        combo = EBookCombo.objects.prefetch_related("ebooks").filter(id=parsed_id).first()
+        if not combo:
+            raise PorasunaException(
+                code="PRODUCT_NOT_FOUND",
+                message="নির্বাচিত কম্বো প্যাকেজটি পাওয়া যায়নি।",
+                status=404,
+            )
+        product_meta = {
+            "id": str(combo.id),
+            "mode": "combos",
+            "title": combo.title,
+            "books_count": combo.ebooks.count(),
+            "combo_price": str(combo.combo_price),
+        }
+        orders_qs = (
+            _apply_dt_window(
+                Order.objects.filter(
+                    combo_id=parsed_id,
+                    order_status__in=allowed_statuses,
+                ).annotate(
+                    effective_at=Coalesce("completed_at", "created_at")
+                ),
+                "effective_at",
+                start_dt,
+                end_dt,
+            )
+            .select_related("user", "coupon")
+            .prefetch_related("payments", "refunds")
+            .order_by("-effective_at")
+        )
+        for ord_obj in orders_qs:
+            usr = ord_obj.user
+            full_name = f"{usr.first_name or ''} {usr.last_name or ''}".strip() if usr else ""
+            if not full_name:
+                full_name = (usr.email or usr.phone or "পাঠক") if usr else "পাঠক"
+            email = (usr.email or "") if usr else ""
+            phone = (usr.phone or "") if usr else ""
+            pay = _pick_primary_payment(list(ord_obj.payments.all()))
+            gw_key = pay.gateway if pay else ""
+            gw_label = GATEWAY_DISPLAY_MAP.get(gw_key, gw_key or "—")
+            trx_id = (pay.transaction_id or "") if pay else ""
+            sender_phone = (pay.sender_phone or "") if pay else ""
+            coupon_code = ord_obj.coupon.code if ord_obj.coupon else ""
+
+            gross = (ord_obj.subtotal_amount or Decimal("0.00")).quantize(Decimal("0.01"))
+            disc = (ord_obj.discount_amount or Decimal("0.00")).quantize(Decimal("0.01"))
+            paid = (ord_obj.payable_amount or Decimal("0.00")).quantize(Decimal("0.01"))
+            ord_refund_total = sum(
+                (r.amount or Decimal("0.00") for r in ord_obj.refunds.all() if r.status == "COMPLETED"),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"))
+            ref_amt = min(paid, ord_refund_total) if paid > 0 else ord_refund_total
+            if ord_obj.order_status == "REFUNDED" and ref_amt == 0:
+                ref_amt = paid
+            net_amt = max(Decimal("0.00"), paid - ref_amt).quantize(Decimal("0.01"))
+            eff_dt = ord_obj.completed_at or ord_obj.created_at
+            local_eff = timezone.localtime(eff_dt) if eff_dt else None
+
+            row = {
+                "order_id": str(ord_obj.id),
+                "order_number": ord_obj.order_number,
+                "order_status": ord_obj.order_status,
+                "user_id": str(usr.id) if usr else "",
+                "customer_name": full_name,
+                "email": email,
+                "phone": phone,
+                "gross_amount": str(gross),
+                "discount_amount": str(disc),
+                "paid_amount": str(paid),
+                "refunded_amount": str(ref_amt),
+                "net_amount": str(net_amt),
+                "coupon_code": coupon_code,
+                "payment_gateway": gw_key,
+                "gateway_label": gw_label,
+                "transaction_id": trx_id,
+                "sender_phone": sender_phone,
+                "is_combo_order": True,
+                "combo_title": ord_obj.combo_title or combo.title,
+                "purchased_at": eff_dt.isoformat() if eff_dt else "",
+                "purchased_at_display": local_eff.strftime("%d %b %Y, %I:%M %p") if local_eff else "—",
+            }
+            if q:
+                hay = " ".join([
+                    row["customer_name"], row["email"], row["phone"],
+                    row["order_number"], row["transaction_id"],
+                    row["sender_phone"], row["coupon_code"],
+                ]).lower()
+                if q not in hay:
+                    continue
+            rows.append(row)
+
+    completed_rows = [r for r in rows if r["order_status"] == "COMPLETED"]
+    refunded_rows = [r for r in rows if r["order_status"] == "REFUNDED"]
+    unique_buyers_all = len({r["user_id"] for r in rows if r["user_id"]})
+    unique_buyers_completed = len({r["user_id"] for r in completed_rows if r["user_id"]})
+    sum_gross = sum((_to_decimal(r["gross_amount"]) for r in completed_rows), Decimal("0.00")).quantize(Decimal("0.01"))
+    sum_disc = sum((_to_decimal(r["discount_amount"]) for r in completed_rows), Decimal("0.00")).quantize(Decimal("0.01"))
+    sum_rev = sum((_to_decimal(r["paid_amount"]) for r in completed_rows), Decimal("0.00")).quantize(Decimal("0.01"))
+    sum_ref = sum((_to_decimal(r["refunded_amount"]) for r in rows), Decimal("0.00")).quantize(Decimal("0.01"))
+    sum_net = max(Decimal("0.00"), sum_rev - sum((_to_decimal(r["refunded_amount"]) for r in completed_rows), Decimal("0.00"))).quantize(Decimal("0.01"))
+
+    sliced, pagination = _paginate_list(rows, page, page_size)
+    return {
+        "period": norm_period,
+        "start_date": start_str,
+        "end_date": end_str,
+        "mode": m,
+        "include_refunded": include_refunded,
+        "product": product_meta,
+        "summary": {
+            "total_orders": len(rows),
+            "completed_orders": len(completed_rows),
+            "refunded_orders": len(refunded_rows),
+            "unique_buyers": unique_buyers_completed if not include_refunded else unique_buyers_all,
+            "completed_unique_buyers": unique_buyers_completed,
+            "gross_amount": str(sum_gross),
+            "discount_amount": str(sum_disc),
+            "revenue": str(sum_rev),
+            "refunded_amount": str(sum_ref),
+            "net_revenue": str(sum_net),
+        },
+        "items": sliced,
+        "all_filtered_items": rows,
         "pagination": pagination,
     }
 

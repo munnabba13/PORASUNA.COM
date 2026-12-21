@@ -952,15 +952,15 @@ class DeviceService:
         """
         Atomically checks active devices in Redis & PostgreSQL.
         - If existing active device: updates last_active_at, returns (device, True, None).
-        - If user is Platform Admin (exempt) or active count < 2: assigns next available slot,
+        - If user is Platform Admin (exempt) or active count < max_devices: assigns next available slot,
           creates/activates UserDevice record, sets Redis key user:{id}:devices, returns (device, True, None).
-        - If regular user at capacity (active count >= 2): generates secure pending_login_token,
+        - If regular user at capacity (active count >= max_devices): generates secure pending_login_token,
           returns (None, False, {"pending_login_token": pending_token, "active_devices": active_devices}).
         """
         from apps.users_auth.models import GlobalAuthSetting
 
         policy = GlobalAuthSetting.get_device_reset_policy()
-        max_devices = int(policy.get("max_devices_per_user", 2) or 2)
+        max_devices = int(policy.get("max_devices_per_user", 3) or 3)
         is_exempt = DeviceService.is_user_exempt(user)
         lock_key = f"lock:device_reg:{user.id}"
         with acquire_redis_lock(lock_key, timeout=5):

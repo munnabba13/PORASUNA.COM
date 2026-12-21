@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   Upload,
   Link2,
+  BarChart3,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { formatBDT } from "@/lib/utils";
@@ -474,6 +475,15 @@ export default function AdminCombosPage() {
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[#0b836c]" : ""}`} />
             <span>রিফ্রেশ</span>
           </button>
+
+          <Link
+            href="/dashboard/finance/products?mode=combos"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-xs transition shadow-xs"
+            title="কম্বো ভিত্তিক সেলস, রেভিনিউ ও ক্রেতা তালিকা দেখুন"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>সেলস ও ক্রেতা রিপোর্ট</span>
+          </Link>
 
           <Link
             href="/combos"

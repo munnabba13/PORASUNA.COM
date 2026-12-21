@@ -50,7 +50,7 @@ from apps.users_auth.routers.shared import *  # noqa: F401, F403
 router = Router()
 
 
-MAX_DEVICES_PER_USER = 2
+MAX_DEVICES_PER_USER = 3
 
 
 def _sync_device_security_state(

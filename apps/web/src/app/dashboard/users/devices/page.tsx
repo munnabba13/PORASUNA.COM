@@ -63,7 +63,7 @@ export default function UserDevicesPage() {
     users_at_limit: 0,
     conflict_users: 0,
     conflict_devices: 0,
-    max_devices_per_user: 2,
+    max_devices_per_user: 3,
     by_type: { WEB: 0, ANDROID: 0, IOS: 0 },
   });
   const [pagination, setPagination] = useState<PaginationMeta>({
@@ -572,6 +572,14 @@ export default function UserDevicesPage() {
               className={`w-4 h-4 ${loading ? "animate-spin text-[#0b836c]" : ""}`}
             />
           </button>
+
+          <Link
+            href="/dashboard/users/resets?open_policy=1"
+            className="px-3 py-2 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-800 font-semibold text-xs flex items-center gap-1.5 transition"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>ডিভাইস সীমা সেটিংস</span>
+          </Link>
 
           <button
             type="button"

@@ -1161,6 +1161,16 @@ class ReaderPreferencesProfileSyncTestCase(TestCase):
         self.assertEqual(me_resp.status_code, 200)
         self.assertEqual(me_resp.json()["data"]["reader_preferences"]["readingSpeed"], 0.4)
 
+        # Verify ash & sage themes persist cleanly without being dropped
+        for extra_theme in ("ash", "sage"):
+            t_resp = self.client.patch(
+                "/api/v1/reader/preferences",
+                data={"theme": extra_theme},
+                content_type="application/json",
+            )
+            self.assertEqual(t_resp.status_code, 200)
+            self.assertEqual(t_resp.json()["data"]["theme"], extra_theme)
+
 
 class BilingualTtsEndpointTests(TestCase):
     def setUp(self):

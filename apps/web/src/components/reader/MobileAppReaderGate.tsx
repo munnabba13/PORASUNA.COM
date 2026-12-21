@@ -223,8 +223,8 @@ export function MobileAppReaderGate({
             {/* Why App is Required */}
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
               {isEn
-                ? "For screenshot and screen-recording protection, paid e-books on Android must be opened in the official PORASUNA Android app instead of a mobile browser."
-                : "স্ক্রিনশট ও স্ক্রিন রেকর্ডিং সুরক্ষার জন্য Android মোবাইলে কেনা বই ব্রাউজারের পরিবর্তে অফিসিয়াল পড়াশুনা অ্যাপে পড়তে হবে।"}
+                ? "Paid e-books on Android must be opened in the official PORASUNA Android app instead of a mobile browser."
+                : "Android মোবাইলে কেনা বই ব্রাউজারের পরিবর্তে অফিসিয়াল পড়াশুনা অ্যাপে পড়তে হবে।"}
             </p>
 
             {/* In-App WebView Notice (Facebook / Instagram / etc.) */}

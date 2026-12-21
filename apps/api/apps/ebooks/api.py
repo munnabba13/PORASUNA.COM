@@ -1871,7 +1871,7 @@ def _sanitize_reader_preferences(existing: Optional[Dict[str, Any]], patch: Dict
             if k in merged:
                 merged[k] = v
 
-    if patch.get("theme") in {"dark", "light", "sepia"}:
+    if patch.get("theme") in {"dark", "light", "sepia", "ash", "sage"}:
         merged["theme"] = patch["theme"]
     if patch.get("brightness") in {100, 108, 118}:
         merged["brightness"] = int(patch["brightness"])

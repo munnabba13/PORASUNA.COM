@@ -29,6 +29,7 @@ import { ReaderHeaderBar } from "./ReaderHeaderBar";
 import { ReaderLoadingOverlay } from "./ReaderLoadingOverlay";
 import { TocDrawer, TocItem } from "./TocDrawer";
 import { ForensicWatermarkMeta, ReaderWatermarkOverlay } from "./ReaderWatermarkOverlay";
+import type { WatermarkMode } from "./mobile-app-gate";
 import { downloadProtectedEbook } from "./reader-download";
 import {
   acquireReaderSession,
@@ -76,6 +77,10 @@ interface HtmlReaderProps {
   isDownloadable?: boolean;
   totalPages?: number;
   watermarkText?: string;
+  watermarkMode?: WatermarkMode;
+  forceHeavyWatermark?: boolean;
+  userEmail?: string;
+  userPhone?: string;
   onClose?: () => void;
   onBuyNow?: () => void;
 }
@@ -116,9 +121,19 @@ export function HtmlReader({
   isDownloadable = false,
   totalPages: initialTotalPages = 1,
   watermarkText,
+  watermarkMode,
+  forceHeavyWatermark = false,
+  userEmail,
+  userPhone,
   onClose,
   onBuyNow,
 }: HtmlReaderProps) {
+  const activeWatermarkMode: WatermarkMode =
+    watermarkMode && watermarkMode !== "none"
+      ? watermarkMode
+      : forceHeavyWatermark
+      ? "android_heavy"
+      : "none";
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prevScaleRef = useRef<number>(1.0);
@@ -2489,6 +2504,10 @@ export function HtmlReader({
           forensicMeta={forensicMeta}
           isOffline={isOfflinePlayback}
           theme={theme}
+          mode={activeWatermarkMode}
+          userEmail={userEmail}
+          userPhone={userPhone}
+          ebookId={ebookId}
         />
 
         {/* Floating Edge Flip Arrows in Flip / Spread modes (Desktop) */}

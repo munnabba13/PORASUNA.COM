@@ -3,6 +3,16 @@
 import React, { useEffect, useState } from "react";
 import { CanvasReader } from "./CanvasReader";
 import { HtmlReader } from "./HtmlReader";
+import { MobileAppReaderGate } from "./MobileAppReaderGate";
+import {
+  detectAndroidDesktopSite,
+  resolveReaderWatermarkMode,
+  shouldGateReaderToAndroidApp,
+} from "./mobile-app-gate";
+import {
+  type BrowserFamily,
+  detectClientEnvironment,
+} from "@/components/pwa/device-detection";
 import { apiClient } from "@/lib/api-client";
 import { getAccessToken, setStoredUserInfo } from "@/lib/auth-storage";
 import { hasOfflineBook } from "@/lib/offline-vault";
@@ -29,19 +39,37 @@ export function ReaderPageClient({
   onBuyNow,
 }: ReaderPageClientProps) {
   const [title, setTitle] = useState<string>("ডিজিটাল ই-বুক");
+  const [canonicalEbookId, setCanonicalEbookId] = useState<string>(ebookId);
+  const [coverUrl, setCoverUrl] = useState<string>("");
   const [isDownloadable, setIsDownloadable] = useState<boolean>(false);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [fileFormat, setFileFormat] = useState<string>("pdf");
   const [samplePagesSpec, setSamplePagesSpec] = useState<string>("");
+  const [isFreeBook, setIsFreeBook] = useState<boolean>(false);
   const { settings } = usePlatformSettings();
   const watermarkText = settings?.frontend_ebooks_config?.watermark_text || "PORASUNA.COM SECURE DRM";
   const [activeFileId, setActiveFileId] = useState<string | undefined>(initialFileId);
   const [activeIsSample, setActiveIsSample] = useState<boolean>(initialIsSample);
   // Never initialize activeAdminPreview=true from unverified URL search params; verify against /auth/me first.
   const [activeAdminPreview, setActiveAdminPreview] = useState<boolean>(false);
+  const [isVerifiedStaff, setIsVerifiedStaff] = useState<boolean>(false);
+  const [clientReady, setClientReady] = useState<boolean>(false);
+  const [isAndroidDevice, setIsAndroidDevice] = useState<boolean>(false);
+  const [isIosDevice, setIsIosDevice] = useState<boolean>(false);
+  const [isAndroidDesktopSite, setIsAndroidDesktopSite] = useState<boolean>(false);
+  const [userEmail, setUserEmail] = useState<string>("");
+  const [userPhone, setUserPhone] = useState<string>("");
+  const [browserFamily, setBrowserFamily] = useState<BrowserFamily>("other");
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
+    const detected = detectClientEnvironment();
+    setIsAndroidDevice(detected.isAndroidDevice);
+    setIsIosDevice(detected.isIosDevice);
+    setIsAndroidDesktopSite(detectAndroidDesktopSite());
+    setBrowserFamily(detected.browser);
+    setClientReady(true);
+
     let targetFileId = initialFileId;
     let targetIsSample = initialIsSample;
     let wantsAdminPreview = Boolean(initialIsAdminPreview || requestedAdminPreview);
@@ -123,14 +151,45 @@ export function ReaderPageClient({
 
         if (meRes?.success && meRes?.data) {
           setStoredUserInfo(meRes.data);
-          const serverIsStaff = Boolean(meRes.data.is_staff || meRes.data.is_superuser);
+          setUserEmail(typeof meRes.data.email === "string" ? meRes.data.email.trim() : "");
+          setUserPhone(typeof meRes.data.phone === "string" ? meRes.data.phone.trim() : "");
+          const roles: string[] = Array.isArray(meRes.data.roles)
+            ? meRes.data.roles.map((r: unknown) => String(r).toUpperCase())
+            : [];
+          const singleRole = meRes.data.role ? String(meRes.data.role).toUpperCase() : "";
+          const serverIsStaff = Boolean(
+            meRes.data.is_staff ||
+              meRes.data.is_superuser ||
+              singleRole === "ADMIN" ||
+              singleRole === "SUPER_ADMIN" ||
+              singleRole === "SUPERADMIN" ||
+              singleRole === "STAFF" ||
+              roles.includes("ADMIN") ||
+              roles.includes("SUPER_ADMIN") ||
+              roles.includes("SUPERADMIN") ||
+              roles.includes("STAFF")
+          );
+          setIsVerifiedStaff(serverIsStaff);
           setActiveAdminPreview(wantsAdminPreview && serverIsStaff);
         } else {
+          setIsVerifiedStaff(false);
           setActiveAdminPreview(false);
         }
 
         if (res.success && res.data) {
+          if (res.data.id) setCanonicalEbookId(String(res.data.id));
           if (res.data.title) setTitle(res.data.title);
+          if (res.data.cover_image_url) setCoverUrl(String(res.data.cover_image_url));
+          const rawSale = res.data.sale_price;
+          const rawRegular = res.data.regular_price;
+          const chosenPrice =
+            rawSale !== null && rawSale !== undefined && String(rawSale).trim() !== ""
+              ? String(rawSale).trim()
+              : rawRegular !== null && rawRegular !== undefined && String(rawRegular).trim() !== ""
+              ? String(rawRegular).trim()
+              : "";
+          const effectivePrice = chosenPrice !== "" ? Number(chosenPrice) : NaN;
+          setIsFreeBook(Number.isFinite(effectivePrice) && effectivePrice <= 0);
           if (res.data.is_downloadable !== undefined) {
             setIsDownloadable(Boolean(res.data.is_downloadable));
           }
@@ -166,7 +225,7 @@ export function ReaderPageClient({
     }
   }, [ebookId, initialFileId, initialIsSample, initialIsAdminPreview, requestedAdminPreview]);
 
-  if (loading) {
+  if (loading || !clientReady) {
     return (
       <div className="fixed inset-0 bg-slate-950 flex flex-col items-center justify-center text-white gap-3 z-50">
         <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
@@ -174,6 +233,34 @@ export function ReaderPageClient({
       </div>
     );
   }
+
+  if (
+    shouldGateReaderToAndroidApp({
+      isAndroidDevice,
+      isSample: activeIsSample,
+      isFreeBook,
+      isVerifiedAdminOrStaff: activeAdminPreview || isVerifiedStaff,
+    })
+  ) {
+    return (
+      <MobileAppReaderGate
+        ebookId={canonicalEbookId || ebookId}
+        title={title}
+        coverUrl={coverUrl}
+        browser={browserFamily}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const watermarkMode = resolveReaderWatermarkMode({
+    isAndroidDevice,
+    isAndroidDesktopSite,
+    isIosDevice,
+    isSample: activeIsSample,
+    isFreeBook,
+    isVerifiedAdminOrStaff: activeAdminPreview || isVerifiedStaff,
+  });
 
   if (fileFormat === "html") {
     return (
@@ -187,6 +274,9 @@ export function ReaderPageClient({
         isDownloadable={isDownloadable}
         totalPages={totalPages}
         watermarkText={watermarkText}
+        watermarkMode={watermarkMode}
+        userEmail={userEmail}
+        userPhone={userPhone}
         onClose={onClose}
         onBuyNow={onBuyNow}
       />
@@ -203,6 +293,9 @@ export function ReaderPageClient({
       isDownloadable={isDownloadable}
       totalPages={totalPages}
       watermarkText={watermarkText}
+      watermarkMode={watermarkMode}
+      userEmail={userEmail}
+      userPhone={userPhone}
       onClose={onClose}
       onBuyNow={onBuyNow}
     />

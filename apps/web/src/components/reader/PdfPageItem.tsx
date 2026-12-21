@@ -11,6 +11,10 @@ import {
   getPooledPdfPage,
   storePooledPdfPage,
 } from "./pdf-page-pool";
+import {
+  type CanvasWatermarkMode,
+  drawHeavyWatermarkOnCanvas,
+} from "./pdf-watermark";
 
 interface PdfPageItemProps {
   pageNumber: number;
@@ -24,6 +28,9 @@ interface PdfPageItemProps {
   searchQuery?: string;
   onNavigate: (pageNumber: number) => void;
   defaultAspect?: number;
+  heavyWatermarkEnabled?: boolean;
+  watermarkMode?: "none" | CanvasWatermarkMode;
+  heavyWatermarkLines?: string[];
 }
 
 export const PdfPageItem: React.FC<PdfPageItemProps> = ({
@@ -38,6 +45,9 @@ export const PdfPageItem: React.FC<PdfPageItemProps> = ({
   searchQuery = "",
   onNavigate,
   defaultAspect = 1.414, // Default A4 aspect ratio (height / width)
+  heavyWatermarkEnabled = false,
+  watermarkMode,
+  heavyWatermarkLines,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -54,6 +64,18 @@ export const PdfPageItem: React.FC<PdfPageItemProps> = ({
 
   const renderTaskRef = useRef<any>(null);
   const textLayerTaskRef = useRef<any>(null);
+  const resolvedCanvasWatermarkMode: "none" | CanvasWatermarkMode =
+    watermarkMode && watermarkMode !== "none"
+      ? watermarkMode
+      : heavyWatermarkEnabled
+      ? "android_heavy"
+      : "none";
+  const heavyWatermarkKey =
+    resolvedCanvasWatermarkMode !== "none" &&
+    heavyWatermarkLines &&
+    heavyWatermarkLines.length > 0
+      ? `${resolvedCanvasWatermarkMode}\n${heavyWatermarkLines.join("\n")}`
+      : "";
 
   // 1. Virtualization Intersection Observer (Loads pages when within 800px of viewport)
   useEffect(() => {
@@ -117,6 +139,15 @@ export const PdfPageItem: React.FC<PdfPageItemProps> = ({
                 : "#ffffff";
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(pooled.canvas, 0, 0);
+            if (heavyWatermarkKey) {
+              const [wmMode, ...wmLines] = heavyWatermarkKey.split("\n");
+              drawHeavyWatermarkOnCanvas(ctx, canvas.width, canvas.height, {
+                lines: wmLines,
+                cssWidth: pooled.cssWidth,
+                cssHeight: pooled.cssHeight,
+                mode: wmMode as CanvasWatermarkMode,
+              });
+            }
             setPageDimensions({
               width: Math.round(pooled.cssWidth),
               height: Math.round(pooled.cssHeight),
@@ -186,6 +217,15 @@ export const PdfPageItem: React.FC<PdfPageItemProps> = ({
               unscaledViewport.width,
               unscaledViewport.height
             );
+            if (heavyWatermarkKey) {
+              const [wmMode, ...wmLines] = heavyWatermarkKey.split("\n");
+              drawHeavyWatermarkOnCanvas(ctx, liveCanvas.width, liveCanvas.height, {
+                lines: wmLines,
+                cssWidth: unscaledViewport.width,
+                cssHeight: unscaledViewport.height,
+                mode: wmMode as CanvasWatermarkMode,
+              });
+            }
           }
         }
 
@@ -243,7 +283,7 @@ export const PdfPageItem: React.FC<PdfPageItemProps> = ({
       }
       setIsRendered(false);
     };
-  }, [isVisible, pdfDoc, pageNumber, scale, theme, crispVector]);
+  }, [isVisible, pdfDoc, pageNumber, scale, theme, crispVector, heavyWatermarkKey]);
 
   // Apply Search Query Highlights directly onto PDF.js TextLayer spans
   useEffect(() => {

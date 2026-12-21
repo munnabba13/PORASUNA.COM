@@ -392,9 +392,14 @@ export function EBookDetailsView({ slug }: { slug: string }) {
           {/* DRM Guarantee Notice */}
           <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200/50 dark:border-blue-900/50 text-xs text-blue-900 dark:text-blue-300">
             <Shield className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
-            <span>
-              <strong>নিরাপদ পাঠের নিশ্চয়তা:</strong> ক্রয় করার সাথে সাথে বইটি আপনার অ্যাকাউন্টের লাইব্রেরিতে উন্মুক্ত হবে। ক্লিন ক্যানভাস রিডারে যে কোনো সময়ে নির্বিঘ্নে পড়ুন।
-            </span>
+            <div className="space-y-1">
+              <p>
+                <strong>নিরাপদ পাঠের নিশ্চয়তা:</strong> ক্রয় করার সাথে সাথে বইটি আপনার অ্যাকাউন্টের লাইব্রেরিতে উন্মুক্ত হবে।
+              </p>
+              <p className="text-[11px] text-blue-800/90 dark:text-blue-200/90">
+                ওয়াটারমার্ক-মুক্ত ক্লিন অভিজ্ঞতার জন্য ডেস্কটপ ব্রাউজার অথবা Android অ্যাপ ব্যবহার করুন।
+              </p>
+            </div>
           </div>
         </div>
       </div>

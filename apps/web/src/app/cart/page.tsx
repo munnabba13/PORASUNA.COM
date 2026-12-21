@@ -797,6 +797,12 @@ export default function CartPage() {
                       : "সার্ভার-ভেরিফাইড ১০০% সুরক্ষিত bKash গেটওয়ে"}
                   </span>
                 </div>
+
+                <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
+                  {language === "en"
+                    ? "For a clean, watermark-free reading experience, use a desktop browser or the Android app."
+                    : "ওয়াটারমার্ক-মুক্ত ক্লিন অভিজ্ঞতার জন্য ডেস্কটপ ব্রাউজার অথবা Android অ্যাপ ব্যবহার করুন।"}
+                </p>
               </div>
             </div>
           </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -30,6 +30,12 @@ import { PdfPageItem } from "./PdfPageItem";
 import { TocDrawer, TocItem } from "./TocDrawer";
 import { resolveDestinationPage } from "./AnnotationLayer";
 import { ForensicWatermarkMeta, ReaderWatermarkOverlay } from "./ReaderWatermarkOverlay";
+import {
+  HEAVY_WATERMARK_CTA_BN,
+  IOS_WATERMARK_CTA_BN,
+  type WatermarkMode,
+  buildHeavyWatermarkLines,
+} from "./mobile-app-gate";
 import { downloadProtectedEbook } from "./reader-download";
 import {
   acquireReaderSession,
@@ -70,6 +76,10 @@ export interface CanvasReaderProps {
   initialPage?: number;
   totalPages?: number;
   watermarkText?: string;
+  watermarkMode?: WatermarkMode;
+  forceHeavyWatermark?: boolean;
+  userEmail?: string;
+  userPhone?: string;
   onClose?: () => void;
   onBuyNow?: () => void;
 }
@@ -85,9 +95,19 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   initialPage = 1,
   totalPages: propTotalPages = 1,
   watermarkText,
+  watermarkMode,
+  forceHeavyWatermark = false,
+  userEmail,
+  userPhone,
   onClose,
   onBuyNow,
 }) => {
+  const activeWatermarkMode: WatermarkMode =
+    watermarkMode && watermarkMode !== "none"
+      ? watermarkMode
+      : forceHeavyWatermark
+      ? "android_heavy"
+      : "none";
   // Zoom & Display states
   const [scale, setScale] = useState<number>(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -297,6 +317,29 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   const [downloading, setDownloading] = useState<boolean>(false);
   const [readerIdentity, setReaderIdentity] = useState<string>("");
   const [forensicMeta, setForensicMeta] = useState<ForensicWatermarkMeta | null>(null);
+  const heavyWatermarkLines = useMemo(() => {
+    if (activeWatermarkMode === "none") return undefined;
+    return buildHeavyWatermarkLines({
+      email: userEmail,
+      phone: userPhone,
+      buyerContact: forensicMeta?.buyer_contact,
+      buyerName: forensicMeta?.buyer_name,
+      orderNumber: forensicMeta?.order_number,
+      readerIdentity,
+      ctaText:
+        activeWatermarkMode === "ios_light"
+          ? IOS_WATERMARK_CTA_BN
+          : HEAVY_WATERMARK_CTA_BN,
+    });
+  }, [
+    activeWatermarkMode,
+    userEmail,
+    userPhone,
+    forensicMeta?.buyer_contact,
+    forensicMeta?.buyer_name,
+    forensicMeta?.order_number,
+    readerIdentity,
+  ]);
   const streamUrlRef = useRef<string | null>(null);
   const sessionRef = useRef<ReaderSessionInfo | null>(null);
   const pdfBytesRef = useRef<Uint8Array | null>(null);
@@ -1531,6 +1574,10 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
           forensicMeta={forensicMeta}
           isOffline={isOfflinePlayback}
           theme={theme}
+          mode={activeWatermarkMode}
+          userEmail={userEmail}
+          userPhone={userPhone}
+          ebookId={ebookId}
         />
 
         {/* Floating Edge Flip Arrows in Flip / Spread modes (Desktop) */}
@@ -1609,6 +1656,8 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
                 defaultAspect={
                   firstPageDimRef.current.height / (firstPageDimRef.current.width || 595)
                 }
+                watermarkMode={activeWatermarkMode}
+                heavyWatermarkLines={heavyWatermarkLines}
               />
             ))}
           </div>

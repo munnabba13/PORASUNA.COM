@@ -851,6 +851,9 @@ export default function SingleComboDetailPage({
               <p className="text-[11px] text-center text-slate-500">
                 পেমেন্ট সম্পন্ন হওয়ার সাথে সাথেই অন্তর্ভুক্ত সব বই আপনার লাইব্রেরিতে চলে আসবে
               </p>
+              <p className="text-[11px] text-center text-slate-500">
+                ওয়াটারমার্ক-মুক্ত ক্লিন অভিজ্ঞতার জন্য ডেস্কটপ ব্রাউজার অথবা Android অ্যাপ ব্যবহার করুন।
+              </p>
             </div>
 
             {/* Description */}

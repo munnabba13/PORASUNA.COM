@@ -152,6 +152,16 @@ export function FooterView({
                   <ShieldCheck className="h-3.5 w-3.5 text-blue-400" />
                   <span>{pickText(footerConfig?.web_reader_text, footerConfig?.web_reader_text_en, "footer_web_reader")}</span>
                 </Link>
+                <Link
+                  href="/reader-features"
+                  onClick={stopNav}
+                  className="px-4 py-2 rounded-xl bg-slate-800 border border-emerald-700/50 text-[11px] font-semibold text-emerald-300 flex items-center gap-2 hover:bg-emerald-950/70 transition"
+                >
+                  <span>✨</span>
+                  <span>
+                    {language === "en" ? "Reader Features" : "রিডারের বৈশিষ্ট্য"}
+                  </span>
+                </Link>
               </div>
             </div>
 

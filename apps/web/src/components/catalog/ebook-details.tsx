@@ -249,6 +249,18 @@ export function EBookDetailsView({ slug }: { slug: string }) {
             <Eye className="w-4 h-4 text-[#0B836C]" />
             <span>{t("book_read_sample")}</span>
           </Button>
+
+          <Link
+            href="/reader-features"
+            className="w-full rounded-xl py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800/60 text-[#075E59] dark:text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#0B836C] dark:text-emerald-400" />
+            <span>
+              {language === "en"
+                ? "Explore Reader Features & Guide"
+                : "রিডারের বৈশিষ্ট্য ও ব্যবহারবিধি দেখুন"}
+            </span>
+          </Link>
         </div>
 
         {/* Right Column: Book Metadata, Pricing & Buy Actions */}

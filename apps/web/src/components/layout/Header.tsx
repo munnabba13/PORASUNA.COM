@@ -17,6 +17,7 @@ import {
   BookMarked,
   ArrowRight,
   GraduationCap,
+  Headphones,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -191,6 +192,9 @@ export function Header() {
   const isCombosActive = Boolean(pathname === "/combos" || pathname?.startsWith("/combos/"));
   const isLibraryActive = Boolean(pathname === "/library" || pathname?.startsWith("/library/"));
   const isDevicesActive = Boolean(pathname === "/devices" || pathname?.startsWith("/devices/"));
+  const isReaderFeaturesActive = Boolean(
+    pathname === "/reader-features" || pathname?.startsWith("/reader-features/")
+  );
   const isOrdersActive = Boolean(pathname === "/orders" || pathname?.startsWith("/orders/"));
   const isCartActive = Boolean(pathname === "/cart" || pathname?.startsWith("/cart/"));
   const isAuthPage = Boolean(
@@ -282,6 +286,21 @@ export function Header() {
       menuIcon: <Smartphone className="h-4 w-4 shrink-0 text-blue-600" />,
       active: isDevicesActive,
       priority: 1,
+    },
+    {
+      id: "reader-features",
+      href: "/reader-features",
+      label: language === "en" ? "Reader Features" : "রিডারের বৈশিষ্ট্য",
+      icon: (
+        <Headphones
+          className={`h-4 w-4 shrink-0 ${
+            isReaderFeaturesActive ? "text-white" : "text-[#0b836c]"
+          }`}
+        />
+      ),
+      menuIcon: <Headphones className="h-4 w-4 shrink-0 text-[#0b836c]" />,
+      active: isReaderFeaturesActive,
+      priority: 0,
     },
   ];
 
@@ -935,6 +954,20 @@ export function Header() {
             >
               <span>{t("nav_orders")}</span>
               {isOrdersActive && <span className="h-2 w-2 rounded-full bg-white shadow-sm" />}
+            </Link>
+            <Link
+              href="/reader-features"
+              aria-current={isReaderFeaturesActive ? "page" : undefined}
+              onClick={() => setMobileMenuOpen(false)}
+              className={mobileNavClass(isReaderFeaturesActive)}
+            >
+              <div className="flex items-center gap-2">
+                <Headphones className={`h-4 w-4 ${isReaderFeaturesActive ? "text-white" : "text-[#0b836c]"}`} />
+                <span>
+                  {language === "en" ? "Reader Features & Guide" : "রিডারের বৈশিষ্ট্য ও গাইড"}
+                </span>
+              </div>
+              {isReaderFeaturesActive && <span className="h-2 w-2 rounded-full bg-white shadow-sm" />}
             </Link>
             <Link
               href="/download-app"

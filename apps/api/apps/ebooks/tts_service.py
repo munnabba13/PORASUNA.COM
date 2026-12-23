@@ -204,31 +204,42 @@ def _synthesize_edge_tts_segments(
     gender = normalize_voice_gender(voice_gender)
     voice_pair = EDGE_VOICES.get(gender, EDGE_VOICES["female"])
 
-    async def _synth_all() -> bytes:
-        buffers: List[bytes] = []
-        for lang, seg_text in segments:
-            cleaned_seg = seg_text.strip()
-            if not cleaned_seg or not _SPEAKABLE_RE.search(cleaned_seg):
-                continue
-            candidates = voice_pair["bn"] if lang == "bn" else voice_pair["en"]
-            seg_audio = b""
+    async def _synth_one(idx: int, lang: str, seg_text: str, sem: asyncio.Semaphore) -> Tuple[int, bytes]:
+        cleaned_seg = seg_text.strip()
+        if not cleaned_seg or not _SPEAKABLE_RE.search(cleaned_seg):
+            return (idx, b"")
+        candidates = voice_pair["bn"] if lang == "bn" else voice_pair["en"]
+        async with sem:
             for voice in candidates:
                 try:
                     comm = edge_tts.Communicate(cleaned_seg, voice=voice)
-                    seg_buf = bytearray()
-                    async for chunk in comm.stream():
-                        if chunk.get("type") == "audio" and chunk.get("data"):
-                            seg_buf.extend(chunk["data"])
-                    cleaned = _strip_mp3_tags(bytes(seg_buf))
+
+                    async def _stream_voice() -> bytes:
+                        seg_buf = bytearray()
+                        async for chunk in comm.stream():
+                            if chunk.get("type") == "audio" and chunk.get("data"):
+                                seg_buf.extend(chunk["data"])
+                        return _strip_mp3_tags(bytes(seg_buf))
+
+                    cleaned = await asyncio.wait_for(_stream_voice(), timeout=12.0)
                     if cleaned:
-                        seg_audio = cleaned
-                        break
+                        return (idx, cleaned)
                 except Exception as exc:
                     logger.warning("edge_tts synthesis failed for voice=%s lang=%s: %s", voice, lang, exc)
                     continue
-            if seg_audio:
-                buffers.append(seg_audio)
-        return b"".join(buffers)
+        return (idx, b"")
+
+    async def _synth_all() -> bytes:
+        # Synthesize Bangla/English segments concurrently (bounded) so mixed pages
+        # return in a few seconds instead of timing out sequentially at 35s+.
+        sem = asyncio.Semaphore(4)
+        tasks = [
+            _synth_one(i, lang, seg_text, sem)
+            for i, (lang, seg_text) in enumerate(segments)
+        ]
+        results = await asyncio.gather(*tasks)
+        results.sort(key=lambda pair: pair[0])
+        return b"".join(data for _, data in results if data)
 
     try:
         audio_bytes = _run_coro_sync(_synth_all())

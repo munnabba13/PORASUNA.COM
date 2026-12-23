@@ -901,6 +901,37 @@ export default function HomePage() {
 
           </div>
 
+          {/* Reader Features Marketing Banner */}
+          <div className="mt-8 rounded-2xl bg-gradient-to-r from-[#101B2B] via-[#0F2434] to-[#075E59] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-emerald-700/40 shadow-sm">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                <span>
+                  {language === "en" ? "Interactive Guide" : "লাইভ ডেমো ও নির্দেশিকা"}
+                </span>
+              </span>
+              <h3 className="text-base sm:text-lg font-black text-white">
+                {language === "en"
+                  ? "Explore All Smart Reader Features — Themes, Reflow, Male & Female HD Audio"
+                  : "রিডারের সকল বৈশিষ্ট্য দেখুন — ৫টি থিম, রিফ্লো, নারী ও পুরুষ HD অডিও"}
+              </h3>
+              <p className="text-xs text-slate-200/85">
+                {language === "en"
+                  ? "Teacher Whiteboard, Dialogue Duet, Revision Flashcards, Scratchpad & Encrypted Offline Vault explained button-by-button."
+                  : "টিচার হোয়াইটবোর্ড, কথোপকথন ডুয়েট, রিভিশন ফ্ল্যাশকার্ড, রাফ খাতা ও অফলাইন ভল্টের প্রতিটি বাটন সহজভাবে জানুন।"}
+              </p>
+            </div>
+            <Link
+              href="/reader-features"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B836C] hover:bg-[#10a386] border border-emerald-400/50 text-white text-xs sm:text-sm font-extrabold shadow-[0_3px_0_0_#064e44] whitespace-nowrap shrink-0 transition"
+            >
+              <span>
+                {language === "en" ? "Reader Features" : "রিডারের বৈশিষ্ট্য"}
+              </span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
         </div>
       </section>
 

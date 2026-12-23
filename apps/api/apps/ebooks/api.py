@@ -2075,6 +2075,9 @@ def synthesize_ebook_tts_endpoint(request, ebook_id: str, payload: EBookTtsInput
 
     resp = HttpResponse(audio_bytes, content_type="audio/mpeg")
     resp["X-TTS-Engine"] = engine_name
+    resp["X-TTS-Voice-Gender"] = (
+        "male" if (payload.voice_gender or "").strip().lower() == "male" else "female"
+    )
     resp["Cache-Control"] = "private, max-age=3600"
     resp["X-Content-Type-Options"] = "nosniff"
     return resp

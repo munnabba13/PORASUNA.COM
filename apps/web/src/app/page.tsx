@@ -30,6 +30,9 @@ import {
   Landmark,
   PenTool,
   UserCheck,
+  Headphones,
+  Palette,
+  WrapText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EBookCard, EBookItem, sortEBooks } from "@/components/catalog/ebook-card";
@@ -845,10 +848,10 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             
             {/* Feature 1 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-300 hover:shadow-md transition duration-200">
+            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-300 hover:shadow-md transition duration-200 flex flex-col">
               <div className="h-12 w-12 rounded-xl bg-emerald-100 text-[#0b836c] flex items-center justify-center mb-4">
                 <ShieldCheck className="h-6 w-6 stroke-[2.5]" />
               </div>
@@ -861,7 +864,7 @@ export default function HomePage() {
             </div>
 
             {/* Feature 2 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-blue-300 hover:shadow-md transition duration-200">
+            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-blue-300 hover:shadow-md transition duration-200 flex flex-col">
               <div className="h-12 w-12 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center mb-4">
                 <Smartphone className="h-6 w-6 stroke-[2.5]" />
               </div>
@@ -874,7 +877,7 @@ export default function HomePage() {
             </div>
 
             {/* Feature 3 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-pink-300 hover:shadow-md transition duration-200">
+            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-pink-300 hover:shadow-md transition duration-200 flex flex-col">
               <div className="h-12 w-12 rounded-xl bg-pink-100 text-[#E2136E] flex items-center justify-center mb-4">
                 <Zap className="h-6 w-6 stroke-[2.5]" />
               </div>
@@ -887,7 +890,7 @@ export default function HomePage() {
             </div>
 
             {/* Feature 4 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-amber-300 hover:shadow-md transition duration-200">
+            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-amber-300 hover:shadow-md transition duration-200 flex flex-col">
               <div className="h-12 w-12 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center mb-4">
                 <Clock className="h-6 w-6 stroke-[2.5]" />
               </div>
@@ -899,37 +902,80 @@ export default function HomePage() {
               </p>
             </div>
 
-          </div>
-
-          {/* Reader Features Marketing Banner */}
-          <div className="mt-8 rounded-2xl bg-gradient-to-r from-[#101B2B] via-[#0F2434] to-[#075E59] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-emerald-700/40 shadow-sm">
-            <div className="space-y-1">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>
-                  {language === "en" ? "Interactive Guide" : "লাইভ ডেমো ও নির্দেশিকা"}
-                </span>
-              </span>
-              <h3 className="text-base sm:text-lg font-black text-white">
-                {language === "en"
-                  ? "Explore All Smart Reader Features — Themes, Reflow, Male & Female HD Audio"
-                  : "রিডারের সকল বৈশিষ্ট্য দেখুন — ৫টি থিম, রিফ্লো, নারী ও পুরুষ HD অডিও"}
-              </h3>
-              <p className="text-xs text-slate-200/85">
-                {language === "en"
-                  ? "Teacher Whiteboard, Dialogue Duet, Revision Flashcards, Scratchpad & Encrypted Offline Vault explained button-by-button."
-                  : "টিচার হোয়াইটবোর্ড, কথোপকথন ডুয়েট, রিভিশন ফ্ল্যাশকার্ড, রাফ খাতা ও অফলাইন ভল্টের প্রতিটি বাটন সহজভাবে জানুন।"}
-              </p>
-            </div>
+            {/* Feature 5 (Featured Clickable Card): Reader Features & Usage Guide */}
             <Link
               href="/reader-features"
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B836C] hover:bg-[#10a386] border border-emerald-400/50 text-white text-xs sm:text-sm font-extrabold shadow-[0_3px_0_0_#064e44] whitespace-nowrap shrink-0 transition"
+              className="group md:col-span-2 lg:col-span-2 relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#101B2B] via-[#0F2434] to-[#075E59] p-6 border border-emerald-500/40 shadow-md hover:shadow-xl hover:border-emerald-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-5"
             >
-              <span>
-                {language === "en" ? "Reader Features" : "রিডারের বৈশিষ্ট্য"}
-              </span>
-              <ArrowRight className="h-4 w-4" />
+              <div
+                className="absolute inset-0 pointer-events-none opacity-60"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 65% 60% at 92% 18%, rgba(20, 184, 154, 0.30) 0%, transparent 65%)",
+                }}
+              />
+              <div className="relative space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="h-12 w-12 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center">
+                    <Headphones className="h-6 w-6 stroke-[2.5]" />
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-emerald-300/30 text-emerald-200 text-[11px] font-bold">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                    <span>
+                      {language === "en" ? "Interactive Guide" : "লাইভ ডেমো ও নির্দেশনা"}
+                    </span>
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-lg sm:text-xl font-black text-white group-hover:text-emerald-200 transition-colors">
+                    {language === "en"
+                      ? "Smart Reader Features & Usage Guide"
+                      : "স্মার্ট রিডারের বৈশিষ্ট্য ও ব্যবহারবিধি"}
+                  </h3>
+                  <p className="mt-1.5 text-xs sm:text-[13px] text-slate-200/90 leading-relaxed max-w-xl">
+                    {language === "en"
+                      ? "Tap here to explore every reader button step-by-step — 5 eye-comfort themes, mobile Reflow, male & female HD audio, Teacher Whiteboard, Dialogue Duet, Revision Flashcards & Encrypted Offline Vault."
+                      : "এখানে ক্লিক করে রিডারের প্রতিটি বাটনের কাজ ধাপে ধাপে জানুন — ৫টি চোখের-আরামদায়ক থিম, মোবাইল রিফ্লো, নারী ও পুরুষ HD অডিও, টিচার হোয়াইটবোর্ড, কথোপকথন ডুয়েট, রিভিশন ফ্ল্যাশকার্ড ও অফলাইন ভল্ট।"}
+                  </p>
+                </div>
+
+                {/* Mini dark-glass reader button replicas */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-slate-600/80 text-[11px] font-bold text-white shadow-[0_2px_0_0_#020617]">
+                    <WrapText className="h-3 w-3 text-emerald-400" />
+                    <span>{language === "en" ? "Reflow" : "রিফ্লো"}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-slate-600/80 text-[11px] font-bold text-white shadow-[0_2px_0_0_#020617]">
+                    <Palette className="h-3 w-3 text-emerald-400" />
+                    <span>{language === "en" ? "5 Themes" : "৫টি থিম"}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0B836C] border border-emerald-400/70 text-[11px] font-bold text-white shadow-[0_2px_0_0_#064e44]">
+                    <Headphones className="h-3 w-3 text-white" />
+                    <span>{language === "en" ? "Male & Female HD Audio" : "নারী ও পুরুষ HD অডিও"}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-slate-600/80 text-[11px] font-bold text-white shadow-[0_2px_0_0_#020617]">
+                    <BookOpen className="h-3 w-3 text-emerald-400" />
+                    <span>{language === "en" ? "TOC & Notes" : "সূচিপত্র ও নোট"}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="relative flex items-center justify-between pt-2 border-t border-white/10">
+                <span className="text-[11px] text-emerald-200/80 font-semibold">
+                  {language === "en"
+                    ? "Try live demos before purchasing"
+                    : "কেনার আগেই প্রতিটি ফিচারের লাইভ ডেমো দেখুন"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B836C] group-hover:bg-[#10a386] border border-emerald-400/50 text-white text-xs font-extrabold shadow-[0_3px_0_0_#064e44] transition-all whitespace-nowrap shrink-0">
+                  <span>
+                    {language === "en" ? "View Full Guide" : "সম্পূর্ণ বৈশিষ্ট্য দেখুন"}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </span>
+              </div>
             </Link>
+
           </div>
 
         </div>

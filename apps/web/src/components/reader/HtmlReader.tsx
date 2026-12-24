@@ -59,6 +59,7 @@ import {
 import { useStudyTools } from "@/hooks/useStudyTools";
 import { StudySearchDrawer } from "./StudySearchDrawer";
 import { StudyNotesDrawer } from "./StudyNotesDrawer";
+import { AiAssistantDrawer } from "./AiAssistantDrawer";
 import { AudioTtsBar } from "./AudioTtsBar";
 import { RoughPenCanvas } from "./RoughPenCanvas";
 import {
@@ -1145,6 +1146,7 @@ export function HtmlReader({
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isNotesOpen, setIsNotesOpen] = useState<boolean>(false);
+  const [isAiOpen, setIsAiOpen] = useState<boolean>(false);
   const [isTtsOpen, setIsTtsOpen] = useState<boolean>(false);
   const [isPenActive, setIsPenActive] = useState<boolean>(false);
 
@@ -1206,6 +1208,24 @@ export function HtmlReader({
       return "";
     }
   }, [currentPage, getHtmlReadableContent]);
+
+  const getAiPageContext = useCallback(async () => {
+    const raw = await getCurrentHtmlPageText();
+    return raw.replace(/\s+/g, " ").trim().slice(0, 4500);
+  }, [getCurrentHtmlPageText]);
+
+  const toggleAiDrawer = useCallback(() => {
+    setIsAiOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setIsSearchOpen(false);
+        setIsNotesOpen(false);
+        setIsTocOpen(false);
+        setIsThumbnailsOpen(false);
+      }
+      return next;
+    });
+  }, []);
 
   const highlightHtmlTtsChunk = useCallback((chunk: ReadableChunk | null) => {
     try {
@@ -2707,6 +2727,8 @@ export function HtmlReader({
         bookmarksCount={bookmarks.length}
         notesCount={studyNotes.length}
         onOpenNotesHub={() => setIsNotesOpen(true)}
+        isAiOpen={isAiOpen}
+        onToggleAi={toggleAiDrawer}
         isTtsOpen={isTtsOpen}
         onToggleTts={() => setIsTtsOpen((v) => !v)}
         isPenActive={isPenActive}
@@ -2815,7 +2837,7 @@ export function HtmlReader({
         {toast && (
           <div
             role="status"
-            className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
+            className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
               toast.isError
                 ? "bg-rose-950/95 border-rose-500/60 text-rose-100"
                 : "bg-slate-900/95 border-emerald-500/50 text-emerald-200"
@@ -3199,6 +3221,8 @@ export function HtmlReader({
         onJumpMasterToc={() => navigateToSection("master-toc")}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenNotesHub={() => setIsNotesOpen(true)}
+        isAiOpen={isAiOpen}
+        onToggleAi={toggleAiDrawer}
         isTtsOpen={isTtsOpen}
         onToggleTts={() => setIsTtsOpen((v) => !v)}
         isPenActive={isPenActive}
@@ -3275,6 +3299,20 @@ export function HtmlReader({
         onDeleteStudyNote={deleteStudyNote}
         onJumpToPage={(destPage) => navigateToPage(destPage)}
         getCurrentPageSnippet={getCurrentHtmlPageText}
+      />
+
+      {/* 4.45. Single-Provider Google Gemini AI Study Assistant Drawer */}
+      <AiAssistantDrawer
+        isOpen={isAiOpen}
+        onClose={() => setIsAiOpen(false)}
+        ebookId={ebookId}
+        isSample={isSample}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        getPageText={getAiPageContext}
+        onJumpToPage={(destPage) => navigateToPage(destPage)}
+        onAddStudyNote={addStudyNote}
+        onNotify={showToast}
       />
 
       {/* 4.5. HTML Page Thumbnail & Snippet Grid Drawer */}

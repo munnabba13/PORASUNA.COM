@@ -37,6 +37,8 @@ interface ReaderHeaderBarProps {
   bookmarksCount: number;
   notesCount: number;
   onOpenNotesHub: () => void;
+  isAiOpen?: boolean;
+  onToggleAi?: () => void;
   isTtsOpen: boolean;
   onToggleTts: () => void;
   isPenActive: boolean;
@@ -77,6 +79,8 @@ export function ReaderHeaderBar({
   bookmarksCount,
   notesCount,
   onOpenNotesHub,
+  isAiOpen,
+  onToggleAi,
   isTtsOpen,
   onToggleTts,
   isPenActive,
@@ -220,6 +224,8 @@ export function ReaderHeaderBar({
             bookmarksCount={bookmarksCount}
             notesCount={notesCount}
             onOpenNotesHub={onOpenNotesHub}
+            isAiOpen={isAiOpen}
+            onToggleAi={onToggleAi}
             isTtsOpen={isTtsOpen}
             onToggleTts={onToggleTts}
             isPenActive={isPenActive}

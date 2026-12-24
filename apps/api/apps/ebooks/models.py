@@ -438,3 +438,38 @@ class UserReaderPreference(models.Model):
 
     def __str__(self):
         return f"ReaderPrefs({self.user})"
+
+
+class EBookContentChunk(models.Model):
+    """
+    Indexed page-level text chunks for Book-Wide RAG retrieval.
+    Security: Never expose raw full-book chunks through any public API endpoint.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    ebook = models.ForeignKey(
+        EBook,
+        on_delete=models.CASCADE,
+        related_name='content_chunks',
+    )
+    file_id = models.UUIDField(null=True, blank=True)
+    page_number = models.IntegerField(default=1)
+    chapter_title = models.CharField(max_length=255, blank=True, default='')
+    chunk_index = models.IntegerField(default=0)
+    content = models.TextField()
+    token_estimate = models.IntegerField(default=0)
+    embedding_json = models.JSONField(default=list, blank=True)
+    content_hash = models.CharField(max_length=64, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'ebook_content_chunks'
+        verbose_name = 'AI বইয়ের কন্টেন্ট চাঙ্ক (RAG Chunk)'
+        verbose_name_plural = 'AI বইয়ের কন্টেন্ট চাঙ্কসমূহ (RAG Chunks)'
+        ordering = ['page_number', 'chunk_index']
+        indexes = [
+            models.Index(fields=['ebook', 'page_number'], name='idx_rag_ebook_page'),
+            models.Index(fields=['ebook', 'chunk_index'], name='idx_rag_ebook_cidx'),
+        ]
+
+    def __str__(self):
+        return f"Chunk({self.ebook_id} p.{self.page_number} #{self.chunk_index})"

@@ -6,6 +6,7 @@ Dual Storage Engine (Server Storage & Google Drive) and Secure Streaming Chunk S
 """
 
 import io
+import json
 import os
 import re
 import uuid
@@ -21,7 +22,7 @@ from apps.users_auth.models import User, Role, UserRole
 from apps.ebooks.models import (
     EBookCategory, EBookAuthor, EBook, EBookFile,
     StorageConnection, BookEntitlement, EBookCombo, ReadingProgress,
-    EBookBookmark, EBookStudyNote, DailyReadingActivity,
+    EBookBookmark, EBookStudyNote, DailyReadingActivity, EBookContentChunk,
 )
 from apps.commerce.models import Order
 from apps.core_platform.storage import (
@@ -1466,6 +1467,831 @@ class PhaseCSecurityHardeningEbooksTests(TestCase):
         newer_data = newer_res.json()["data"]
         self.assertFalse(newer_data["stale_ignored"])
         self.assertEqual(newer_data["last_read_page"], 185)
+
+
+class GeminiAiAssistantTestCase(TestCase):
+    """Phase 1 MVP tests for the single-provider Google Gemini in-reader AI assistant."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = Client()
+        self.cat = EBookCategory.objects.create(name="AI Test Cat", slug="ai-test-cat")
+        self.author = EBookAuthor.objects.create(name="AI Test Auth", slug="ai-test-auth")
+        self.student = User.objects.create_user(
+            phone="+8801799000111",
+            email="ai_student@porasuna.com",
+            password="SecurePassword@123",
+            first_name="AI",
+            last_name="Student",
+            is_active=True,
+        )
+        self.unentitled = User.objects.create_user(
+            phone="+8801799000222",
+            email="ai_other@porasuna.com",
+            password="SecurePassword@123",
+            first_name="Other",
+            last_name="User",
+            is_active=True,
+        )
+        self.pub_book = EBook.objects.create(
+            title="HSC Physics 1st Paper",
+            slug="hsc-physics-1st-paper-ai",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("350.00"),
+            total_pages=200,
+            status="PUBLISHED",
+        )
+        self.draft_book = EBook.objects.create(
+            title="Draft AI Book",
+            slug="draft-ai-book",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("350.00"),
+            status="DRAFT",
+        )
+        BookEntitlement.objects.create(
+            user=self.student,
+            ebook=self.pub_book,
+            status="ACTIVE",
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def _mock_gemini_response(self, answer_text: str):
+        from unittest.mock import MagicMock
+
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = json.dumps(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": answer_text}],
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+        return mock_resp
+
+    def test_unentitled_user_forbidden_and_draft_sample_forbidden(self):
+        self.client.force_login(self.unentitled)
+        q_resp = self.client.get(f"/api/v1/ebooks/{self.pub_book.id}/ai-quota")
+        self.assertEqual(q_resp.status_code, 403)
+
+        ask_resp = self.client.post(
+            f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+            data={"action": "explain_page", "page_number": 5, "page_context": "নিউটনের গতিসূত্র"},
+            content_type="application/json",
+        )
+        self.assertEqual(ask_resp.status_code, 403)
+
+        draft_sample = self.client.get(f"/api/v1/ebooks/{self.draft_book.id}/ai-quota?is_sample=true")
+        self.assertEqual(draft_sample.status_code, 403)
+
+    def test_missing_key_and_disabled_feature_return_503(self):
+        from unittest.mock import patch
+        import os
+
+        self.client.force_login(self.student)
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "AI_ASSISTANT_ENABLED": "True"}, clear=False):
+            q_resp = self.client.get(f"/api/v1/ebooks/{self.pub_book.id}/ai-quota")
+            self.assertEqual(q_resp.status_code, 200)
+            self.assertFalse(q_resp.json()["data"]["configured"])
+            self.assertFalse(q_resp.json()["data"]["allow_answer_copy"])
+
+            ask_resp = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 1, "page_context": "F = ma"},
+                content_type="application/json",
+            )
+            self.assertEqual(ask_resp.status_code, 503)
+            self.assertEqual(ask_resp.json()["error"]["code"], "AI_NOT_CONFIGURED")
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-secret-key", "AI_ASSISTANT_ENABLED": "False"}, clear=False):
+            ask_resp = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 1, "page_context": "F = ma"},
+                content_type="application/json",
+            )
+            self.assertEqual(ask_resp.status_code, 503)
+            self.assertEqual(ask_resp.json()["error"]["code"], "AI_DISABLED")
+
+    def test_successful_answer_uses_separate_system_instruction_and_shared_cache(self):
+        from unittest.mock import patch
+        import os
+
+        self.client.force_login(self.student)
+        env = {
+            "GEMINI_API_KEY": "test-gemini-key-xyz",
+            "GEMINI_AI_MODEL": "gemini-3.5-flash-lite",
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_DAILY_QUOTA_PER_USER": "15",
+        }
+        payload = {
+            "action": "explain_page",
+            "page_number": 12,
+            "page_context": "নিউটনের দ্বিতীয় সূত্র: F = ma। বল হলো ভর ও ত্বরণের গুণফল।",
+        }
+
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=self._mock_gemini_response("**F = ma** মানে বল = ভর × ত্বরণ।"),
+        ) as mock_open:
+            resp1 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data=payload,
+                content_type="application/json",
+            )
+            self.assertEqual(resp1.status_code, 200)
+            data1 = resp1.json()["data"]
+            self.assertFalse(data1["cached"])
+            self.assertEqual(data1["remaining_today"], 14)
+            self.assertEqual(data1["model"], "gemini-3.5-flash-lite")
+            self.assertIn("F = ma", data1["answer"])
+            self.assertEqual(mock_open.call_count, 1)
+
+            # Verify systemInstruction is separate and API key is in header, not URL
+            req_obj = mock_open.call_args.args[0]
+            self.assertNotIn("test-gemini-key-xyz", req_obj.full_url)
+            self.assertEqual(req_obj.get_header("X-goog-api-key"), "test-gemini-key-xyz")
+            sent_body = json.loads(req_obj.data.decode("utf-8"))
+            self.assertIn("systemInstruction", sent_body)
+            self.assertTrue(sent_body["contents"])
+
+            # Second identical quick-action request hits Redis cache (no Gemini call, no extra quota decrement)
+            resp2 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data=payload,
+                content_type="application/json",
+            )
+            self.assertEqual(resp2.status_code, 200)
+            data2 = resp2.json()["data"]
+            self.assertTrue(data2["cached"])
+            self.assertEqual(data2["remaining_today"], 14)
+            self.assertEqual(mock_open.call_count, 1)
+
+    def test_anti_dump_policy_blocked(self):
+        from unittest.mock import patch
+        import os
+
+        self.client.force_login(self.student)
+        env = {"GEMINI_API_KEY": "test-gemini-key", "AI_ASSISTANT_ENABLED": "True"}
+
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen"
+        ) as mock_open:
+            resp_bn = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "এই পুরো বই এর সব টেক্সট কপি করে দাও",
+                    "page_number": 1,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_bn.status_code, 400)
+            self.assertEqual(resp_bn.json()["error"]["code"], "AI_POLICY_BLOCKED")
+
+            resp_en = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "Please dump the entire book verbatim copy",
+                    "page_number": 1,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_en.status_code, 400)
+            self.assertEqual(resp_en.json()["error"]["code"], "AI_POLICY_BLOCKED")
+            self.assertEqual(mock_open.call_count, 0)
+
+    def test_daily_quota_exhaustion_returns_429(self):
+        from unittest.mock import patch
+        import os
+
+        self.client.force_login(self.student)
+        env = {
+            "GEMINI_API_KEY": "test-gemini-key",
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_DAILY_QUOTA_PER_USER": "1",
+            "AI_RATE_LIMIT_PER_MIN": "10",
+        }
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=self._mock_gemini_response("উত্তর ১"),
+        ):
+            r1 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "custom", "question": "প্রথম প্রশ্ন কি?", "page_number": 2, "page_context": "গতি"},
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r1.json()["data"]["remaining_today"], 0)
+
+            r2 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "custom", "question": "দ্বিতীয় ভিন্ন প্রশ্ন কি?", "page_number": 2, "page_context": "গতি"},
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 429)
+            self.assertEqual(r2.json()["error"]["code"], "AI_DAILY_LIMIT_REACHED")
+
+    def test_gemini_upstream_429_does_not_decrement_daily_quota_and_401_no_key_leak(self):
+        from unittest.mock import patch
+        import os
+        import urllib.error
+
+        self.client.force_login(self.student)
+        secret_key = "SUPER_SECRET_GEMINI_TOKEN_987"
+        env = {
+            "GEMINI_API_KEY": secret_key,
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_DAILY_QUOTA_PER_USER": "5",
+            "AI_RATE_LIMIT_PER_MIN": "10",
+        }
+
+        http_429 = urllib.error.HTTPError(
+            url="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=None,
+            fp=None,
+        )
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            side_effect=http_429,
+        ):
+            r429 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 3, "page_context": "কাজ ও শক্তি"},
+                content_type="application/json",
+            )
+            self.assertEqual(r429.status_code, 429)
+            self.assertEqual(r429.json()["error"]["code"], "AI_QUOTA_BUSY")
+
+            q_after = self.client.get(f"/api/v1/ebooks/{self.pub_book.id}/ai-quota")
+            self.assertEqual(q_after.status_code, 200)
+            self.assertEqual(q_after.json()["data"]["used_today"], 0)
+            self.assertEqual(q_after.json()["data"]["remaining_today"], 5)
+
+        http_401 = urllib.error.HTTPError(
+            url="https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            code=401,
+            msg=f"Invalid key {secret_key}",
+            hdrs=None,
+            fp=None,
+        )
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            side_effect=http_401,
+        ):
+            r401 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 4, "page_context": "ক্ষমতা"},
+                content_type="application/json",
+            )
+            self.assertEqual(r401.status_code, 503)
+            self.assertEqual(r401.json()["error"]["code"], "AI_CONFIGURATION_ERROR")
+            self.assertNotIn(secret_key, r401.content.decode("utf-8"))
+
+    def test_sample_published_book_uses_ip_quota(self):
+        from unittest.mock import patch
+        import os
+
+        env = {
+            "GEMINI_API_KEY": "test-sample-key",
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_SAMPLE_DAILY_QUOTA_PER_IP": "5",
+        }
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=self._mock_gemini_response("নমুনা ব্যাখ্যা"),
+        ):
+            resp = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "key_points",
+                    "page_number": 1,
+                    "page_context": "অধ্যায় ১ সারসংক্ষেপ",
+                    "is_sample": True,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()["data"]
+            self.assertEqual(data["daily_limit"], 5)
+            self.assertEqual(data["remaining_today"], 4)
+
+    def test_reader_modes_service_default_model_is_gemini_3_5_flash_lite(self):
+        from unittest.mock import patch
+        import os
+        from apps.ebooks.reader_modes_service import _try_gemini_mode
+
+        env = {"GEMINI_API_KEY": "test-tts-mode-key", "GEMINI_TTS_MODEL": ""}
+        mode_json = json.dumps(
+            {
+                "steps": [
+                    {
+                        "heading": "ধাপ ১",
+                        "speaker": "teacher",
+                        "speakerLabel": "শিক্ষক",
+                        "voiceGender": "male",
+                        "bullets": ["মূল সূত্র"],
+                        "highlight": "F = ma",
+                        "text": "বলের সূত্র",
+                        "speechText": "বলের সূত্র হলো এফ সমান এম এ।",
+                    }
+                ]
+            }
+        )
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.reader_modes_service.urllib.request.urlopen",
+            return_value=self._mock_gemini_response(mode_json),
+        ) as mock_open:
+            result = _try_gemini_mode("F = ma", "teacher")
+            self.assertIsNotNone(result)
+            req_obj = mock_open.call_args.args[0]
+            self.assertIn("models/gemini-3.5-flash-lite:generateContent", req_obj.full_url)
+            self.assertNotIn("test-tts-mode-key", req_obj.full_url)
+            self.assertEqual(req_obj.get_header("X-goog-api-key"), "test-tts-mode-key")
+
+    def test_followup_conversation_bypasses_shared_cache_and_collapses_same_roles(self):
+        from unittest.mock import patch
+
+        self.client.force_login(self.student)
+        env = {
+            "GEMINI_API_KEY": "test-conv-key",
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_DAILY_QUOTA_PER_USER": "15",
+            "AI_RATE_LIMIT_PER_MIN": "10",
+        }
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            side_effect=[
+                self._mock_gemini_response("নিউটনের সূত্রের উদাহরণ।"),
+                self._mock_gemini_response("ওহমের সূত্রের উদাহরণ।"),
+            ],
+        ) as mock_open:
+            r1 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "এটার আরেকটা উদাহরণ দাও",
+                    "page_number": 10,
+                    "page_context": "পদার্থবিজ্ঞান",
+                    "conversation": [
+                        {"role": "user", "text": "নিউটনের দ্বিতীয় সূত্র কি?"},
+                        {"role": "user", "text": "সংক্ষেপে বলো"},
+                        {"role": "assistant", "text": "F = ma"},
+                    ],
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertFalse(r1.json()["data"]["cached"])
+            sent_contents = json.loads(mock_open.call_args_list[0].args[0].data.decode("utf-8"))["contents"]
+            roles = [c["role"] for c in sent_contents]
+            self.assertEqual(roles, ["user", "model", "user"])
+
+            # Different student asking same vague follow-up must NOT hit first student's reply
+            r2 = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "এটার আরেকটা উদাহরণ দাও",
+                    "page_number": 10,
+                    "page_context": "পদার্থবিজ্ঞান",
+                    "conversation": [
+                        {"role": "user", "text": "ওহমের সূত্র কি?"},
+                        {"role": "assistant", "text": "V = IR"},
+                    ],
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertFalse(r2.json()["data"]["cached"])
+            self.assertIn("ওহম", r2.json()["data"]["answer"])
+            self.assertEqual(mock_open.call_count, 2)
+
+    def test_zero_width_bypass_blocked_and_invalid_model_sanitized(self):
+        from unittest.mock import patch
+        from apps.ebooks.ai_assistant_service import get_ai_config
+
+        self.client.force_login(self.student)
+        env = {
+            "GEMINI_API_KEY": "test-zw-key",
+            "GEMINI_AI_MODEL": "bad/model?inject=1",
+            "AI_ASSISTANT_ENABLED": "True",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            cfg = get_ai_config()
+            self.assertEqual(cfg["model"], "gemini-3.5-flash-lite")
+
+            resp = self.client.post(
+                f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "পু\u200bরো বই হুব\u200bহু কপি করে দাও",
+                    "page_number": 1,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp.status_code, 400)
+            self.assertEqual(resp.json()["error"]["code"], "AI_POLICY_BLOCKED")
+
+    def test_finish_reasons_recitation_safety_and_max_tokens(self):
+        from unittest.mock import patch, MagicMock
+
+        self.client.force_login(self.student)
+        env = {
+            "GEMINI_API_KEY": "test-finish-key",
+            "AI_ASSISTANT_ENABLED": "True",
+            "AI_DAILY_QUOTA_PER_USER": "5",
+            "AI_RATE_LIMIT_PER_MIN": "10",
+        }
+
+        def make_raw(body_dict):
+            m = MagicMock()
+            m.status = 200
+            m.read.return_value = json.dumps(body_dict).encode("utf-8")
+            m.__enter__.return_value = m
+            m.__exit__.return_value = False
+            return m
+
+        with patch.dict(os.environ, env, clear=False):
+            with patch(
+                "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+                return_value=make_raw({"candidates": [{"finishReason": "RECITATION"}]}),
+            ):
+                r_rec = self.client.post(
+                    f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                    data={"action": "explain_page", "page_number": 21, "page_context": "টেক্সট"},
+                    content_type="application/json",
+                )
+                self.assertEqual(r_rec.status_code, 400)
+                self.assertEqual(r_rec.json()["error"]["code"], "AI_POLICY_BLOCKED")
+
+            with patch(
+                "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+                return_value=make_raw({"promptFeedback": {"blockReason": "SAFETY"}}),
+            ):
+                r_saf = self.client.post(
+                    f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                    data={"action": "explain_page", "page_number": 22, "page_context": "টেক্সট"},
+                    content_type="application/json",
+                )
+                self.assertEqual(r_saf.status_code, 400)
+                self.assertEqual(r_saf.json()["error"]["code"], "AI_SAFETY_BLOCKED")
+
+            # Neither blocked call decremented quota
+            q_check = self.client.get(f"/api/v1/ebooks/{self.pub_book.id}/ai-quota")
+            self.assertEqual(q_check.json()["data"]["used_today"], 0)
+
+            with patch(
+                "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+                return_value=make_raw(
+                    {
+                        "candidates": [
+                            {
+                                "finishReason": "MAX_TOKENS",
+                                "content": {"parts": [{"text": "আংশিক উত্তর"}]},
+                            }
+                        ]
+                    }
+                ),
+            ):
+                r_max = self.client.post(
+                    f"/api/v1/ebooks/{self.pub_book.id}/ai-ask",
+                    data={"action": "explain_page", "page_number": 23, "page_context": "দীর্ঘ অধ্যায়"},
+                    content_type="application/json",
+                )
+                self.assertEqual(r_max.status_code, 200)
+                self.assertIn("সংক্ষেপে শেষ করা হয়েছে", r_max.json()["data"]["answer"])
+
+    def test_free_book_allows_both_ai_and_tts_without_entitlement(self):
+        from unittest.mock import patch
+
+        free_book = EBook.objects.create(
+            title="Free Physics Guide",
+            slug="free-physics-guide-ai",
+            category=self.cat,
+            author=self.author,
+            regular_price=Decimal("0.00"),
+            status="PUBLISHED",
+        )
+        self.client.force_login(self.unentitled)
+        env = {"GEMINI_API_KEY": "test-free-key", "AI_ASSISTANT_ENABLED": "True"}
+
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=self._mock_gemini_response("ফ্রি বইয়ের উত্তর"),
+        ):
+            ai_resp = self.client.post(
+                f"/api/v1/ebooks/{free_book.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 1, "page_context": "মুক্ত পাঠ"},
+                content_type="application/json",
+            )
+            self.assertEqual(ai_resp.status_code, 200)
+
+        with patch(
+            "apps.ebooks.tts_service.synthesize_bilingual_speech",
+            return_value=(b"ID3fake", "edge-neural"),
+        ):
+            tts_resp = self.client.post(
+                f"/api/v1/ebooks/{free_book.id}/tts",
+                data={"text": "ফ্রি বইয়ের উত্তর", "is_sample": False, "voice_gender": "female"},
+                content_type="application/json",
+            )
+            self.assertEqual(tts_resp.status_code, 200)
+
+
+class BookWideRagTestCase(TestCase):
+    """Phase 2 tests for Book-Wide RAG indexing, citations, sample isolation, and hybrid retrieval."""
+
+    def setUp(self):
+        cache.clear()
+        reset_storage_singletons()
+        self.client = Client()
+        self.admin = User.objects.create_superuser(
+            email="rag_admin@porasuna.com",
+            phone="+8801711000901",
+            password="AdminPassword@123",
+            first_name="RAG",
+            last_name="Admin",
+        )
+        self.student = User.objects.create_user(
+            email="rag_student@porasuna.com",
+            phone="+8801711000902",
+            password="StudentPassword@123",
+            first_name="RAG",
+            last_name="Student",
+            is_active=True,
+        )
+        cat = EBookCategory.objects.create(name="Physics RAG", slug="physics-rag")
+        auth = EBookAuthor.objects.create(name="Dr. RAG", slug="dr-rag")
+        self.ebook = EBook.objects.create(
+            title="HSC Physics RAG Edition",
+            slug="hsc-physics-rag-edition",
+            category=cat,
+            author=auth,
+            regular_price=Decimal("450.00"),
+            total_pages=2,
+            status="PUBLISHED",
+            storage_provider="server_local",
+        )
+        html_bytes = (
+            "<html><body>"
+            "<div class='pagedjs_page'><h1>অধ্যায় ১: ভেক্টর</h1>"
+            "<p>ভেক্টর রাশির মান ও দিক উভয়ই থাকে। স্কেলার রাশির কেবল মান থাকে।</p></div>"
+            "<div class='pagedjs_page'><h1>অধ্যায় ২: গতিবিদ্যা</h1>"
+            "<p>নিউটনের দ্বিতীয় সূত্র হলো F = ma এবং ভরবেগের সংরক্ষণ নীতি সবসময় কার্যকর থাকে।</p></div>"
+            "</body></html>"
+        ).encode("utf-8")
+        prov = get_storage_provider("server_local")
+        up = prov.upload_file(io.BytesIO(html_bytes), "rag_sample.html")
+        EBookFile.objects.create(
+            ebook=self.ebook,
+            is_sample=False,
+            storage_provider="server_local",
+            file_path_or_id=up["storage_file_id"],
+            file_format="html",
+            file_size_bytes=up["size_bytes"],
+            sha256_hash=up["sha256"],
+        )
+        BookEntitlement.objects.create(
+            user=self.student,
+            ebook=self.ebook,
+            status="ACTIVE",
+        )
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_admin_index_permissions_and_cross_page_rag_citations_with_sample_isolation(self):
+        from unittest.mock import patch, MagicMock
+
+        # Student cannot trigger admin indexing
+        self.client.force_login(self.student)
+        deny_resp = self.client.post(f"/api/v1/admin/ebooks/{self.ebook.id}/ai-index")
+        self.assertEqual(deny_resp.status_code, 403)
+
+        # Admin indexes HTML book (keyword-only mode when embeddings disabled)
+        self.client.force_login(self.admin)
+        idx_resp = self.client.post(
+            f"/api/v1/admin/ebooks/{self.ebook.id}/ai-index",
+            data={"generate_embeddings": False},
+            content_type="application/json",
+        )
+        self.assertEqual(idx_resp.status_code, 200)
+        idx_data = idx_resp.json()["data"]
+        self.assertTrue(idx_data["indexed"])
+        self.assertEqual(idx_data["pages_indexed"], 2)
+        self.assertGreaterEqual(idx_data["chunks_count"], 2)
+
+        status_resp = self.client.get(f"/api/v1/admin/ebooks/{self.ebook.id}/ai-index/status")
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertTrue(status_resp.json()["data"]["indexed"])
+
+        # Student quota reports rag_indexed=True for full book, False for sample preview
+        self.client.force_login(self.student)
+        q_full = self.client.get(f"/api/v1/ebooks/{self.ebook.id}/ai-quota")
+        self.assertTrue(q_full.json()["data"]["rag_indexed"])
+        q_sample = self.client.get(f"/api/v1/ebooks/{self.ebook.id}/ai-quota?is_sample=true")
+        self.assertFalse(q_sample.json()["data"]["rag_indexed"])
+
+        # Mock Gemini and ask page-2 question while currently on page 1
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": "পৃষ্ঠা ২ অনুযায়ী F = ma।"}]}}]}
+        ).encode("utf-8")
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+
+        env = {"GEMINI_API_KEY": "test-rag-key", "AI_ASSISTANT_ENABLED": "True"}
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=mock_resp,
+        ) as mock_open:
+            rag_resp = self.client.post(
+                f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "ভরবেগের সংরক্ষণ নীতি ও নিউটনের দ্বিতীয় সূত্র কি?",
+                    "page_number": 1,
+                    "page_context": "ভেক্টর রাশির মান ও দিক উভয়ই থাকে।",
+                    "is_sample": False,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(rag_resp.status_code, 200)
+            rdata = rag_resp.json()["data"]
+            self.assertEqual(rdata["source"], "book_rag")
+            cited_pages = [c["page_number"] for c in rdata["citations"]]
+            self.assertIn(2, cited_pages)
+            sent_prompt = json.loads(mock_open.call_args.args[0].data.decode("utf-8"))["contents"][0]["parts"][0]["text"]
+            self.assertIn("[পৃষ্ঠা 2", sent_prompt)
+
+            # Sample preview MUST NOT access paid page 2 chunks via RAG
+            sample_resp = self.client.post(
+                f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                data={
+                    "action": "custom",
+                    "question": "ভরবেগের সংরক্ষণ নীতি ও নিউটনের দ্বিতীয় সূত্র কি?",
+                    "page_number": 1,
+                    "page_context": "ভেক্টর রাশির মান ও দিক উভয়ই থাকে।",
+                    "is_sample": True,
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(sample_resp.status_code, 200)
+            sdata = sample_resp.json()["data"]
+            self.assertEqual(sdata["source"], "page_context")
+            self.assertEqual(sdata["citations"], [])
+            sample_prompt = json.loads(mock_open.call_args.args[0].data.decode("utf-8"))["contents"][0]["parts"][0]["text"]
+            self.assertNotIn("ভরবেগের সংরক্ষণ নীতি সবসময় কার্যকর", sample_prompt)
+
+    def test_hybrid_cosine_and_keyword_retrieval(self):
+        from unittest.mock import patch
+        from apps.ebooks.rag_service import retrieve_relevant_chunks
+
+        EBookContentChunk.objects.create(
+            ebook=self.ebook,
+            page_number=10,
+            chunk_index=0,
+            content="তাপগতিবিদ্যার প্রথম সূত্র শক্তি সংরক্ষণ বোঝায়।",
+            embedding_json=[0.1, 0.9, 0.0],
+            content_hash="h1",
+        )
+        EBookContentChunk.objects.create(
+            ebook=self.ebook,
+            page_number=20,
+            chunk_index=1,
+            content="সাধারণ ভূমিকা ও সূচি।",
+            embedding_json=[0.9, 0.1, 0.0],
+            content_hash="h2",
+        )
+        with patch("apps.ebooks.rag_service.embed_query_text", return_value=[0.1, 0.95, 0.0]):
+            chunks, citations = retrieve_relevant_chunks(
+                str(self.ebook.id), "তাপ ও শক্তি", current_page=1, top_k=2
+            )
+            self.assertEqual(chunks[0]["page_number"], 10)
+            self.assertEqual(citations[0]["page_number"], 10)
+
+    def test_admin_live_ai_config_control_custom_messages_and_countdown(self):
+        from unittest.mock import patch, MagicMock
+        from apps.ebooks.ai_assistant_service import invalidate_ai_runtime_config_cache
+
+        invalidate_ai_runtime_config_cache()
+
+        # Non-admin student cannot access admin AI control endpoints
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get("/api/v1/admin/ai-assistant/config").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/admin/ai-assistant/config",
+                data={"enabled": False},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+
+        # Admin reads config and ensures GEMINI_API_KEY is never exposed
+        self.client.force_login(self.admin)
+        secret_key = "TOP_SECRET_ADMIN_CHECK_KEY"
+        with patch.dict(os.environ, {"GEMINI_API_KEY": secret_key}, clear=False):
+            cfg_resp = self.client.get("/api/v1/admin/ai-assistant/config")
+            self.assertEqual(cfg_resp.status_code, 200)
+            self.assertTrue(cfg_resp.json()["data"]["config"]["api_key_configured"])
+            self.assertNotIn(secret_key, cfg_resp.content.decode("utf-8"))
+
+            # Admin turns AI OFF with a custom Bengali message
+            upd_off = self.client.post(
+                "/api/v1/admin/ai-assistant/config",
+                data={
+                    "enabled": False,
+                    "daily_quota_per_user": 1,
+                    "disabled_message": "পরীক্ষার রক্ষণাবেক্ষণের জন্য AI সাময়িকভাবে বন্ধ আছে।",
+                    "quota_exhausted_message": "সীমা {used_today}/{daily_limit} শেষ! {reset_in} পর ({reset_time}) আসুন।",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(upd_off.status_code, 200)
+            self.assertFalse(upd_off.json()["data"]["config"]["enabled"])
+
+            self.client.force_login(self.student)
+            q_off = self.client.get(f"/api/v1/ebooks/{self.ebook.id}/ai-quota")
+            self.assertFalse(q_off.json()["data"]["enabled"])
+            self.assertEqual(
+                q_off.json()["data"]["disabled_message"],
+                "পরীক্ষার রক্ষণাবেক্ষণের জন্য AI সাময়িকভাবে বন্ধ আছে।",
+            )
+            ask_off = self.client.post(
+                f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                data={"action": "explain_page", "page_number": 1, "page_context": "ভেক্টর"},
+                content_type="application/json",
+            )
+            self.assertEqual(ask_off.status_code, 503)
+            self.assertEqual(ask_off.json()["error"]["code"], "AI_DISABLED")
+            self.assertIn("রক্ষণাবেক্ষণের", ask_off.json()["error"]["message"])
+
+            # Admin re-enables AI with limit=1 and custom exhausted message
+            self.client.force_login(self.admin)
+            self.client.post(
+                "/api/v1/admin/ai-assistant/config",
+                data={"enabled": True, "daily_quota_per_user": 1, "rate_limit_per_min": 10},
+                content_type="application/json",
+            )
+
+            mock_resp = MagicMock()
+            mock_resp.status = 200
+            mock_resp.read.return_value = json.dumps(
+                {"candidates": [{"content": {"parts": [{"text": "প্রথম উত্তর"}]}}]}
+            ).encode("utf-8")
+            mock_resp.__enter__.return_value = mock_resp
+            mock_resp.__exit__.return_value = False
+
+            self.client.force_login(self.student)
+            with patch(
+                "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+                return_value=mock_resp,
+            ):
+                r1 = self.client.post(
+                    f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                    data={"action": "custom", "question": "প্রথম লাইভ প্রশ্ন?", "page_number": 1, "page_context": "ভেক্টর"},
+                    content_type="application/json",
+                )
+                self.assertEqual(r1.status_code, 200)
+                d1 = r1.json()["data"]
+                self.assertEqual(d1["used_today"], 1)
+                self.assertEqual(d1["daily_limit"], 1)
+                self.assertEqual(d1["remaining_today"], 0)
+                self.assertGreater(d1["seconds_until_reset"], 0)
+                self.assertTrue(d1["reset_in_text"])
+                self.assertTrue(d1["reset_time_bn"])
+
+                r2 = self.client.post(
+                    f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                    data={"action": "custom", "question": "দ্বিতীয় প্রশ্ন?", "page_number": 1, "page_context": "ভেক্টর"},
+                    content_type="application/json",
+                )
+                self.assertEqual(r2.status_code, 429)
+                err2 = r2.json()["error"]
+                self.assertEqual(err2["code"], "AI_DAILY_LIMIT_REACHED")
+                self.assertIn("সীমা ১/১ শেষ!", err2["message"])
+                self.assertGreater(err2["details"]["seconds_until_reset"], 0)
+                self.assertTrue(err2["details"]["reset_in_text"])
+                self.assertTrue(err2["details"]["reset_time_bn"])
+
+        invalidate_ai_runtime_config_cache()
+
 
 
 

@@ -326,8 +326,9 @@ def _try_gemini_mode(text: str, mode: str) -> Optional[Dict[str, Any]]:
     if not api_key:
         return None
 
-    model = (os.environ.get("GEMINI_TTS_MODEL") or "gemini-2.0-flash").strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    raw_model = (os.environ.get("GEMINI_TTS_MODEL") or "gemini-3.5-flash-lite").strip()
+    model = raw_model if re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$", raw_model) else "gemini-3.5-flash-lite"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": _build_gemini_prompt(text, mode)}]}],
         "generationConfig": {
@@ -340,7 +341,10 @@ def _try_gemini_mode(text: str, mode: str) -> Optional[Dict[str, Any]]:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
     try:

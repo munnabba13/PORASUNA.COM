@@ -98,6 +98,8 @@ interface ReaderSettingsSheetProps {
   // Academic Study Tools
   onOpenSearch?: () => void;
   onOpenNotesHub?: () => void;
+  isAiOpen?: boolean;
+  onToggleAi?: () => void;
   isTtsOpen?: boolean;
   onToggleTts?: () => void;
   isPenActive?: boolean;
@@ -159,6 +161,8 @@ export function ReaderSettingsSheet({
   onJumpMasterToc,
   onOpenSearch,
   onOpenNotesHub,
+  isAiOpen = false,
+  onToggleAi,
   isTtsOpen = false,
   onToggleTts,
   isPenActive = false,
@@ -588,6 +592,22 @@ export function ReaderSettingsSheet({
               >
                 <Bookmark className="w-3.5 h-3.5 text-amber-400" />
                 <span>বুকমার্ক ও ফ্ল্যাশকার্ড</span>
+              </button>
+            )}
+            {onToggleAi && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onToggleAi();
+                }}
+                className={`col-span-2 py-2 px-2.5 rounded-lg border text-xs flex items-center justify-center gap-1.5 font-semibold ${
+                  isAiOpen
+                    ? "bg-emerald-600/25 border-emerald-400 text-emerald-200"
+                    : "bg-gradient-to-r from-emerald-600/15 to-teal-600/15 hover:from-emerald-600/25 hover:to-teal-600/25 border-emerald-500/40 text-emerald-300"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                <span>AI স্টাডি অ্যাসিস্ট্যান্ট</span>
               </button>
             )}
             {onToggleTts && (

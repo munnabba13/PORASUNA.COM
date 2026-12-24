@@ -12,6 +12,7 @@ import {
   KeyRound,
   Compass,
   HardDrive,
+  Sparkles,
 } from "lucide-react";
 
 export interface EbooksModuleCounts {
@@ -80,6 +81,12 @@ export default function EbooksModuleNav({ counts }: EbooksModuleNavProps) {
       href: "/dashboard/ebooks/storage",
       label: "স্টোরেজ ড্রাইভ",
       icon: HardDrive,
+    },
+    {
+      href: "/dashboard/ebooks/ai-assistant",
+      label: "AI অ্যাসিস্ট্যান্ট",
+      icon: Sparkles,
+      badge: "Gemini",
     },
   ];
 

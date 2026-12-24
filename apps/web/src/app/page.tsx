@@ -849,60 +849,115 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            
-            {/* Feature 1 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-300 hover:shadow-md transition duration-200 flex flex-col">
-              <div className="h-12 w-12 rounded-xl bg-emerald-100 text-[#0b836c] flex items-center justify-center mb-4">
-                <ShieldCheck className="h-6 w-6 stroke-[2.5]" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 mb-2">
-                {t("features_drm_title")}
-              </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                {t("features_drm_desc")}
-              </p>
-            </div>
 
-            {/* Feature 2 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-blue-300 hover:shadow-md transition duration-200 flex flex-col">
-              <div className="h-12 w-12 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center mb-4">
-                <Smartphone className="h-6 w-6 stroke-[2.5]" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 mb-2">
-                {t("features_sync_title")}
-              </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                {t("features_sync_desc")}
-              </p>
-            </div>
+            {/* Priority 1 (Featured Full-Width Clickable Card): AI Assistant Features & Usage Guide */}
+            <Link
+              href="/ai-assistant-features"
+              className="group md:col-span-2 lg:col-span-3 relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#071525] via-[#0B2335] to-[#06574E] p-6 border border-sky-400/40 shadow-md hover:shadow-xl hover:border-sky-300 hover:-translate-y-0.5 transition-all duration-200 flex flex-col gap-5"
+            >
+              <div
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 60% 60% at 88% 20%, rgba(56, 189, 248, 0.28) 0%, transparent 65%), radial-gradient(ellipse 50% 50% at 10% 90%, rgba(16, 185, 129, 0.22) 0%, transparent 60%)",
+                }}
+              />
+              <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                <div className="space-y-3 max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="h-12 w-12 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 flex items-center justify-center">
+                      <Sparkles className="h-6 w-6 stroke-[2.5]" />
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-sky-300/35 text-sky-200 text-[11px] font-bold">
+                      <Zap className="h-3.5 w-3.5 text-amber-300" />
+                      <span>
+                        {language === "en" ? "Graphs & Live Demo" : "গ্রাফ ও লাইভ ডেমো"}
+                      </span>
+                    </span>
+                  </div>
 
-            {/* Feature 3 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-pink-300 hover:shadow-md transition duration-200 flex flex-col">
-              <div className="h-12 w-12 rounded-xl bg-pink-100 text-[#E2136E] flex items-center justify-center mb-4">
-                <Zap className="h-6 w-6 stroke-[2.5]" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 mb-2">
-                {t("features_bkash_title")}
-              </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                {t("features_bkash_desc")}
-              </p>
-            </div>
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-black text-white group-hover:text-sky-200 transition-colors">
+                      {language === "en"
+                        ? "AI Assistant Features & Usage Guide"
+                        : "এআই অ্যাসিস্ট্যান্ট এর বৈশিষ্ট্য ও ব্যবহারবিধি"}
+                    </h3>
+                    <p className="mt-1.5 text-xs sm:text-[13px] text-slate-200/90 leading-relaxed">
+                      {language === "en"
+                        ? "Understand every feature with visual graphs — Google Gemini Bangla explanations, 5 quick chips (MCQ/CQ/Formulas), Book-Wide RAG clickable page citations, live daily quota countdown & 5-layer DRM security."
+                        : "গ্রাফ ও লাইভ ডেমোর মাধ্যমে জানুন — Google Gemini সহজ বাংলা ব্যাখ্যা, ৫টি কুইক চিপ (সূত্র, ৩টি MCQ, CQ, শব্দার্থ), পুরো বই RAG ক্লিকেবল সাইটেশন, লাইভ কোটা কাউন্টডাউন ও ৫-স্তরের DRM নিরাপত্তা।"}
+                    </p>
+                  </div>
 
-            {/* Feature 4 */}
-            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 hover:border-amber-300 hover:shadow-md transition duration-200 flex flex-col">
-              <div className="h-12 w-12 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center mb-4">
-                <Clock className="h-6 w-6 stroke-[2.5]" />
-              </div>
-              <h3 className="text-base font-bold text-slate-900 mb-2">
-                {t("features_progress_title")}
-              </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                {t("features_progress_desc")}
-              </p>
-            </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-sky-500/40 text-[11px] font-bold text-sky-200">
+                      <Sparkles className="h-3 w-3 text-emerald-400" />
+                      <span>{language === "en" ? "5 Quick Chips" : "৫টি কুইক চিপ"}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0B836C] border border-emerald-400/70 text-[11px] font-bold text-white">
+                      <BookOpen className="h-3 w-3" />
+                      <span>{language === "en" ? "Book-Wide RAG" : "পুরো বই RAG সাইটেশন"}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-slate-600/80 text-[11px] font-bold text-amber-200">
+                      <Clock className="h-3 w-3 text-amber-300" />
+                      <span>{language === "en" ? "Quota Countdown" : "লাইভ কোটা ও কাউন্টডাউন"}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/90 border border-slate-600/80 text-[11px] font-bold text-emerald-200">
+                      <ShieldCheck className="h-3 w-3 text-emerald-300" />
+                      <span>{language === "en" ? "5-Layer DRM" : "৫-স্তরের DRM"}</span>
+                    </span>
+                  </div>
+                </div>
 
-            {/* Feature 5 (Featured Clickable Card): Reader Features & Usage Guide */}
+                {/* Mini Visual Flow Graph Replica */}
+                <div className="lg:w-[340px] shrink-0 rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
+                    <span>{language === "en" ? "Mini Flow Graph" : "কাজের প্রবাহ গ্রাফ"}</span>
+                    <span className="text-emerald-300 font-mono">Gemini 3.5</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold">
+                    <div className="rounded-lg bg-slate-800/90 border border-slate-700 py-2 px-1 text-slate-100">
+                      {language === "en" ? "Ask" : "প্রশ্ন"}
+                    </div>
+                    <div className="rounded-lg bg-sky-900/70 border border-sky-500/40 py-2 px-1 text-sky-200">
+                      RAG
+                    </div>
+                    <div className="rounded-lg bg-emerald-900/70 border border-emerald-500/40 py-2 px-1 text-emerald-200">
+                      AI
+                    </div>
+                    <div className="rounded-lg bg-teal-700/80 border border-emerald-300/40 py-2 px-1 text-white">
+                      {language === "en" ? "Cite" : "সাইট"}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[9px] text-slate-400 font-mono">
+                      <span>Cosine 65%</span>
+                      <span>Keyword 35%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full overflow-hidden flex bg-slate-800">
+                      <div className="bg-sky-400" style={{ width: "65%" }} />
+                      <div className="bg-emerald-400" style={{ width: "35%" }} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="relative flex items-center justify-between pt-2 border-t border-white/10">
+                <span className="text-[11px] text-sky-200/85 font-semibold">
+                  {language === "en"
+                    ? "Includes architecture flow, RAG score & quota simulator"
+                    : "আর্কিটেকচার ফ্লো, RAG গ্রাফ, কোটা সিমুলেটর ও লাইভ ডেমো দেখুন"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 group-hover:bg-sky-500 border border-sky-300/50 text-white text-xs font-extrabold shadow-[0_3px_0_0_#0c4a6e] transition-all whitespace-nowrap shrink-0">
+                  <span>
+                    {language === "en" ? "View Graphs & Guide" : "বিস্তারিত ও গ্রাফ দেখুন"}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </span>
+              </div>
+            </Link>
+
+            {/* Priority 2 (Featured Clickable Card): Smart Reader Features & Usage Guide */}
             <Link
               href="/reader-features"
               className="group md:col-span-2 lg:col-span-2 relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#101B2B] via-[#0F2434] to-[#075E59] p-6 border border-emerald-500/40 shadow-md hover:shadow-xl hover:border-emerald-400 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-5"
@@ -975,6 +1030,167 @@ export default function HomePage() {
                 </span>
               </div>
             </Link>
+
+            {/* Feature 3: Clean In-Platform DRM (Emerald Jewel Card) */}
+            <div className="group relative overflow-hidden p-6 rounded-2xl bg-gradient-to-br from-[#071F1B] via-[#0B2D28] to-[#065F52] border border-emerald-400/35 shadow-md hover:shadow-xl hover:border-emerald-300/70 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4">
+              <div
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 65% 55% at 92% 14%, rgba(52, 211, 153, 0.28) 0%, transparent 65%)",
+                }}
+              />
+              <div className="relative space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-12 w-12 rounded-xl bg-emerald-400/20 border border-emerald-300/40 text-emerald-300 flex items-center justify-center shadow-inner">
+                    <ShieldCheck className="h-6 w-6 stroke-[2.5]" />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-emerald-300/30 text-emerald-200 text-[10px] font-bold">
+                    {language === "en" ? "Watermark-Free" : "ওয়াটারমার্ক-মুক্ত"}
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white group-hover:text-emerald-200 transition-colors">
+                    {t("features_drm_title")}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-emerald-50/80 leading-relaxed">
+                    {t("features_drm_desc")}
+                  </p>
+                </div>
+              </div>
+              <div className="relative flex flex-wrap items-center gap-1.5 pt-3 border-t border-white/10">
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-emerald-400/30 text-[10px] font-bold text-emerald-200">
+                  {language === "en" ? "HD Canvas" : "HD ক্যানভাস"}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-emerald-400/30 text-[10px] font-bold text-emerald-200">
+                  AES-256
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-emerald-400/30 text-[10px] font-bold text-emerald-200">
+                  {language === "en" ? "Anti-Capture" : "অ্যান্টি-ক্যাপচার"}
+                </span>
+              </div>
+            </div>
+
+            {/* Feature 4: Smart 2-Device Sync (Royal Blue Jewel Card) */}
+            <div className="group relative overflow-hidden p-6 rounded-2xl bg-gradient-to-br from-[#0B1730] via-[#10254D] to-[#1E40AF] border border-sky-400/35 shadow-md hover:shadow-xl hover:border-sky-300/70 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4">
+              <div
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 65% 55% at 92% 14%, rgba(56, 189, 248, 0.30) 0%, transparent 65%)",
+                }}
+              />
+              <div className="relative space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-12 w-12 rounded-xl bg-sky-400/20 border border-sky-300/40 text-sky-200 flex items-center justify-center shadow-inner">
+                    <Smartphone className="h-6 w-6 stroke-[2.5]" />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-sky-300/30 text-sky-200 text-[10px] font-bold">
+                    {language === "en" ? "Cloud Sync" : "রিয়েলটাইম সিঙ্ক"}
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white group-hover:text-sky-200 transition-colors">
+                    {t("features_sync_title")}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-sky-50/80 leading-relaxed">
+                    {t("features_sync_desc")}
+                  </p>
+                </div>
+              </div>
+              <div className="relative flex flex-wrap items-center gap-1.5 pt-3 border-t border-white/10">
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-sky-400/30 text-[10px] font-bold text-sky-200">
+                  {language === "en" ? "Mobile" : "মোবাইল"}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-sky-400/30 text-[10px] font-bold text-sky-200">
+                  {language === "en" ? "Laptop" : "ল্যাপটপ"}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-sky-400/30 text-[10px] font-bold text-sky-200">
+                  {language === "en" ? "Offline Vault" : "অফলাইন ভল্ট"}
+                </span>
+              </div>
+            </div>
+
+            {/* Feature 5: Instant bKash Unlock (Magenta/Rose Jewel Card) */}
+            <div className="group relative overflow-hidden p-6 rounded-2xl bg-gradient-to-br from-[#240B1A] via-[#3B1028] to-[#9D174D] border border-pink-400/40 shadow-md hover:shadow-xl hover:border-pink-300/75 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4">
+              <div
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 65% 55% at 92% 14%, rgba(244, 114, 182, 0.30) 0%, transparent 65%)",
+                }}
+              />
+              <div className="relative space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-12 w-12 rounded-xl bg-pink-400/20 border border-pink-300/40 text-pink-200 flex items-center justify-center shadow-inner">
+                    <Zap className="h-6 w-6 stroke-[2.5]" />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-pink-300/30 text-pink-100 text-[10px] font-bold">
+                    {language === "en" ? "Auto Verify" : "তাৎক্ষণিক আনলক"}
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white group-hover:text-pink-200 transition-colors">
+                    {t("features_bkash_title")}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-pink-50/85 leading-relaxed">
+                    {t("features_bkash_desc")}
+                  </p>
+                </div>
+              </div>
+              <div className="relative flex flex-wrap items-center gap-1.5 pt-3 border-t border-white/10">
+                <span className="px-2 py-0.5 rounded-full bg-[#E2136E]/80 border border-pink-300/40 text-[10px] font-bold text-white">
+                  bKash
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-pink-300/35 text-[10px] font-bold text-pink-100">
+                  Nagad
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-950/55 border border-pink-300/35 text-[10px] font-bold text-pink-100">
+                  {language === "en" ? "Zero Wait" : "কোনো অপেক্ষা নয়"}
+                </span>
+              </div>
+            </div>
+
+            {/* Feature 6: Reading Progress Tracker (Warm Amber Jewel Card) */}
+            <div className="group relative overflow-hidden p-6 rounded-2xl bg-gradient-to-br from-[#1F1507] via-[#33210B] to-[#92400E] border border-amber-400/40 shadow-md hover:shadow-xl hover:border-amber-300/75 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-4">
+              <div
+                className="absolute inset-0 pointer-events-none opacity-65"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 65% 55% at 92% 14%, rgba(251, 191, 36, 0.28) 0%, transparent 65%)",
+                }}
+              />
+              <div className="relative space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-12 w-12 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-200 flex items-center justify-center shadow-inner">
+                    <Clock className="h-6 w-6 stroke-[2.5]" />
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-amber-300/30 text-amber-100 text-[10px] font-bold">
+                    {language === "en" ? "Live Tracker" : "ক্লাউড ট্র্যাকার"}
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white group-hover:text-amber-200 transition-colors">
+                    {t("features_progress_title")}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-amber-50/85 leading-relaxed">
+                    {t("features_progress_desc")}
+                  </p>
+                </div>
+              </div>
+              <div className="relative space-y-1.5 pt-3 border-t border-white/10">
+                <div className="flex items-center justify-between text-[10px] font-bold text-amber-200">
+                  <span>{language === "en" ? "Page 42 · Streak 7d" : "পৃষ্ঠা ৪২ • ৭ দিন স্ট্রিক"}</span>
+                  <span className="font-mono text-amber-100">68%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-950/60 overflow-hidden border border-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-300"
+                    style={{ width: "68%" }}
+                  />
+                </div>
+              </div>
+            </div>
 
           </div>
 

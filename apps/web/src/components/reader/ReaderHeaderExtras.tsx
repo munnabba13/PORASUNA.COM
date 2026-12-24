@@ -406,6 +406,8 @@ export function ReaderAcademicToolbar({
   bookmarksCount = 0,
   notesCount = 0,
   onOpenNotesHub,
+  isAiOpen = false,
+  onToggleAi,
   isTtsOpen = false,
   onToggleTts,
   isPenActive = false,
@@ -425,6 +427,8 @@ export function ReaderAcademicToolbar({
   bookmarksCount?: number;
   notesCount?: number;
   onOpenNotesHub: () => void;
+  isAiOpen?: boolean;
+  onToggleAi?: () => void;
   isTtsOpen?: boolean;
   onToggleTts: () => void;
   isPenActive?: boolean;
@@ -468,6 +472,23 @@ export function ReaderAcademicToolbar({
           </span>
         )}
       </button>
+
+      {/* In-Reader Gemini AI Study Assistant */}
+      {onToggleAi && (
+        <button
+          onClick={onToggleAi}
+          title="AI স্টাডি অ্যাসিস্ট্যান্ট"
+          aria-label="AI স্টাডি অ্যাসিস্ট্যান্ট"
+          className={`p-1.5 sm:px-2 sm:py-1.5 rounded-lg border text-xs transition flex items-center gap-1 ${
+            isAiOpen
+              ? "bg-emerald-600/30 border-emerald-400 text-emerald-200 shadow-sm"
+              : "bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-600/25 hover:text-white"
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline text-[11px] font-semibold">AI</span>
+        </button>
+      )}
 
       {/* Audio TTS */}
       <button

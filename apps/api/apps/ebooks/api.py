@@ -2004,7 +2004,8 @@ def _authorize_tts_and_rate_limit(request, ebook_id: str, is_sample: bool):
 
     if not is_sample:
         user = get_authenticated_user(request)
-        if not is_admin_or_staff(user):
+        effective_price = ebook.sale_price if ebook.sale_price is not None else ebook.regular_price
+        if not is_admin_or_staff(user) and effective_price > Decimal("0.00"):
             has_entitlement = BookEntitlement.objects.filter(
                 user=user,
                 ebook=ebook,
@@ -2117,6 +2118,78 @@ def prepare_ebook_tts_mode_endpoint(request, ebook_id: str, payload: EBookTtsMod
             message=str(ve),
             status=422,
         )
+    return {
+        "success": True,
+        "data": data,
+    }
+
+
+class EBookAiConversationTurn(Schema):
+    role: str
+    text: str
+
+
+class EBookAiAskInput(Schema):
+    question: Optional[str] = ""
+    action: Optional[str] = "custom"
+    page_number: Optional[int] = 1
+    page_context: Optional[str] = ""
+    selected_text: Optional[str] = ""
+    conversation: Optional[List[EBookAiConversationTurn]] = None
+    is_sample: bool = False
+
+
+def _authorize_ai_assistant(request, ebook_id: str, is_sample: bool):
+    ebook = get_ebook_by_id_or_slug(ebook_id)
+
+    if not is_sample:
+        user = get_authenticated_user(request)
+        _ensure_ebook_study_access(user, ebook)
+        return ebook, f"u:{user.id}"
+
+    if ebook.status != "PUBLISHED":
+        user = get_authenticated_user(request)
+        if not is_admin_or_staff(user):
+            raise PorasunaException(
+                code="FORBIDDEN",
+                message="এই বইটির নমুনা AI অ্যাসিস্ট্যান্ট উপলব্ধ নয়।",
+                status=403,
+            )
+
+    from apps.core_platform.network import get_trusted_client_ip
+
+    ip_addr = get_trusted_client_ip(request, default="127.0.0.1")
+    return ebook, f"ip:{ip_addr}"
+
+
+@router.get("/ebooks/{ebook_id}/ai-quota", summary="Get in-reader Gemini AI assistant quota and status")
+def get_ebook_ai_quota_endpoint(request, ebook_id: str, is_sample: bool = False):
+    from apps.ebooks.ai_assistant_service import get_ai_quota_status
+
+    ebook, subject = _authorize_ai_assistant(request, ebook_id, is_sample)
+    return {
+        "success": True,
+        "data": get_ai_quota_status(subject=subject, is_sample=is_sample, ebook_id=str(ebook.id)),
+    }
+
+
+@router.post("/ebooks/{ebook_id}/ai-ask", summary="Ask the single-provider Google Gemini in-reader AI study assistant")
+def ask_ebook_ai_endpoint(request, ebook_id: str, payload: EBookAiAskInput):
+    from apps.ebooks.ai_assistant_service import ask_book_ai_assistant
+
+    ebook, subject = _authorize_ai_assistant(request, ebook_id, payload.is_sample)
+    data = ask_book_ai_assistant(
+        ebook_id=str(ebook.id),
+        ebook_title=ebook.title or "",
+        subject=subject,
+        is_sample=payload.is_sample,
+        question=payload.question or "",
+        action=payload.action or "custom",
+        page_number=payload.page_number or 1,
+        page_context=payload.page_context or "",
+        selected_text=payload.selected_text or "",
+        conversation=payload.conversation,
+    )
     return {
         "success": True,
         "data": data,
@@ -3045,6 +3118,146 @@ def admin_update_sample_pages(request, ebook_id: str, payload: AdminSamplePagesI
             if parsed
             else "মূল বই থেকে নমুনা পৃষ্ঠা নির্ধারণ মুছে ফেলা হয়েছে।"
         ),
+    }, request=request)
+
+
+@router.get("/admin/ebooks/{ebook_id}/ai-index/status", summary="Get Book-Wide RAG indexing status")
+def admin_get_ebook_ai_index_status(request, ebook_id: str):
+    from apps.ebooks.rag_service import get_rag_index_status
+
+    check_capability(request, "ebooks.view_and_edit")
+    ebook = get_ebook_by_id_or_slug(ebook_id)
+    return build_success_envelope(get_rag_index_status(str(ebook.id)), request=request)
+
+
+@router.post("/admin/ebooks/{ebook_id}/ai-index", summary="Build or rebuild Book-Wide RAG chunk index for an e-book")
+def admin_build_ebook_ai_index(request, ebook_id: str, generate_embeddings: bool = True):
+    import json as _json
+    from apps.ebooks.rag_service import index_ebook_for_rag
+
+    check_capability(request, "ebooks.view_and_edit")
+    ebook = get_ebook_by_id_or_slug(ebook_id)
+    gen_emb = bool(generate_embeddings)
+    if request.body:
+        try:
+            body_obj = _json.loads(request.body.decode("utf-8"))
+            if isinstance(body_obj, dict) and "generate_embeddings" in body_obj:
+                gen_emb = bool(body_obj["generate_embeddings"])
+        except (ValueError, UnicodeDecodeError):
+            pass
+    status = index_ebook_for_rag(ebook, generate_embeddings=gen_emb)
+    return build_success_envelope(status, request=request)
+
+
+@router.get("/admin/ai-assistant/config", summary="Get live AI assistant configuration, stats, and per-book RAG status")
+def admin_get_ai_assistant_config(request):
+    from django.db.models import Count, Q
+    from apps.ebooks.ai_assistant_service import get_public_safe_ai_config
+    from apps.ebooks.models import EBookContentChunk
+
+    check_capability(request, "ebooks.view_and_edit")
+    config_data = get_public_safe_ai_config()
+
+    chunk_stats = (
+        EBookContentChunk.objects.values("ebook_id")
+        .annotate(
+            chunks_count=Count("id"),
+            pages_indexed=Count("page_number", distinct=True),
+            embeddings_count=Count("id", filter=~Q(embedding_json=[])),
+        )
+    )
+    stats_by_book = {str(r["ebook_id"]): r for r in chunk_stats}
+
+    books_qs = EBook.objects.order_by("-created_at")[:100]
+    books_list = []
+    for b in books_qs:
+        st = stats_by_book.get(str(b.id))
+        main_file = EBookFile.objects.filter(ebook=b, is_sample=False).order_by("-uploaded_at").first()
+        books_list.append({
+            "id": str(b.id),
+            "title": b.title,
+            "status": b.status,
+            "total_pages": b.total_pages or 0,
+            "has_main_file": bool(main_file),
+            "file_format": main_file.file_format if main_file else "",
+            "indexed": bool(st and st["chunks_count"] > 0),
+            "chunks_count": int(st["chunks_count"]) if st else 0,
+            "pages_indexed": int(st["pages_indexed"]) if st else 0,
+            "embeddings_count": int(st["embeddings_count"]) if st else 0,
+        })
+
+    return build_success_envelope({
+        "config": config_data,
+        "summary": {
+            "total_books": EBook.objects.count(),
+            "indexed_books": len(stats_by_book),
+            "total_chunks": EBookContentChunk.objects.count(),
+            "total_embeddings": EBookContentChunk.objects.exclude(embedding_json=[]).count(),
+        },
+        "books": books_list,
+    }, request=request)
+
+
+@router.post("/admin/ai-assistant/config", summary="Update live AI assistant controls in PlatformSetting")
+def admin_update_ai_assistant_config(request):
+    import json as _json
+    from apps.core_platform.models import PlatformSetting, AuditLog
+    from apps.ebooks.ai_assistant_service import (
+        AI_CONFIG_SETTING_ID,
+        get_public_safe_ai_config,
+        invalidate_ai_runtime_config_cache,
+        sanitize_ai_config_update,
+    )
+
+    admin_user = check_capability(request, "ebooks.view_and_edit")
+    raw_body: Dict[str, Any] = {}
+    if request.body:
+        try:
+            parsed = _json.loads(request.body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                raw_body = parsed
+        except (ValueError, UnicodeDecodeError):
+            raise PorasunaException(
+                code="VALIDATION_ERROR",
+                message="অবৈধ JSON ডেটা পাঠানো হয়েছে।",
+                status=400,
+            )
+
+    cleaned = sanitize_ai_config_update(raw_body)
+    PlatformSetting.objects.update_or_create(
+        id=AI_CONFIG_SETTING_ID,
+        defaults={
+            "value": cleaned,
+            "description": "Live controls for Single-Provider Google Gemini In-Reader AI Study Assistant.",
+            "is_public": False,
+        },
+    )
+    invalidate_ai_runtime_config_cache()
+    try:
+        from apps.core_platform.network import get_trusted_client_ip
+
+        AuditLog.objects.create(
+            actor_user=admin_user if hasattr(admin_user, "id") else None,
+            action="AI_ASSISTANT_CONFIG_UPDATED",
+            resource_type="PlatformSetting",
+            resource_id=AI_CONFIG_SETTING_ID,
+            ip_address=get_trusted_client_ip(request, default="127.0.0.1"),
+            user_agent=(request.META.get("HTTP_USER_AGENT") or "")[:300],
+            payload={
+                "enabled": cleaned["enabled"],
+                "rag_enabled": cleaned["rag_enabled"],
+                "daily_quota_per_user": cleaned["daily_quota_per_user"],
+                "sample_daily_quota_per_ip": cleaned["sample_daily_quota_per_ip"],
+                "allow_answer_copy": cleaned["allow_answer_copy"],
+                "model": cleaned["model"],
+            },
+        )
+    except Exception:
+        pass
+
+    return build_success_envelope({
+        "config": get_public_safe_ai_config(),
+        "message": "AI অ্যাসিস্ট্যান্ট কনফিগারেশন সফলভাবে সংরক্ষিত হয়েছে।",
     }, request=request)
 
 

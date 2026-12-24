@@ -58,6 +58,7 @@ import { ReaderLayoutToggle, ReaderEyeCarePopover } from "./ReaderHeaderExtras";
 import { useStudyTools } from "@/hooks/useStudyTools";
 import { StudySearchDrawer } from "./StudySearchDrawer";
 import { StudyNotesDrawer } from "./StudyNotesDrawer";
+import { AiAssistantDrawer } from "./AiAssistantDrawer";
 import { AudioTtsBar } from "./AudioTtsBar";
 import { RoughPenCanvas } from "./RoughPenCanvas";
 import {
@@ -140,6 +141,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isNotesOpen, setIsNotesOpen] = useState<boolean>(false);
+  const [isAiOpen, setIsAiOpen] = useState<boolean>(false);
   const [isTtsOpen, setIsTtsOpen] = useState<boolean>(false);
   const [ttsRate, setTtsRate] = useState<number>(1.0);
   const [isPenActive, setIsPenActive] = useState<boolean>(false);
@@ -578,6 +580,24 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
       return "";
     }
   }, [pdfDoc, currentPage, getPdfReadableContent]);
+
+  const getAiPageContext = useCallback(async () => {
+    const raw = await getCurrentPdfPageText();
+    return raw.replace(/\s+/g, " ").trim().slice(0, 4500);
+  }, [getCurrentPdfPageText]);
+
+  const toggleAiDrawer = useCallback(() => {
+    setIsAiOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setIsSearchOpen(false);
+        setIsNotesOpen(false);
+        setIsTocOpen(false);
+        setIsThumbnailsOpen(false);
+      }
+      return next;
+    });
+  }, []);
 
   const extractAllPdfPagesText = useCallback(
     async (onProgress?: (pct: number) => void) => {
@@ -1618,6 +1638,8 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         bookmarksCount={bookmarks.length}
         notesCount={studyNotes.length}
         onOpenNotesHub={() => setIsNotesOpen(true)}
+        isAiOpen={isAiOpen}
+        onToggleAi={toggleAiDrawer}
         isTtsOpen={isTtsOpen}
         onToggleTts={() => setIsTtsOpen((v) => !v)}
         isPenActive={isPenActive}
@@ -1692,7 +1714,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         {toast && (
           <div
             role="status"
-            className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
+            className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
               toast.isError
                 ? "bg-rose-950/95 border-rose-500/60 text-rose-100"
                 : "bg-slate-900/95 border-emerald-500/50 text-emerald-200"
@@ -2112,6 +2134,8 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         onJumpMasterToc={() => scrollToPage(masterTocPage, true)}
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenNotesHub={() => setIsNotesOpen(true)}
+        isAiOpen={isAiOpen}
+        onToggleAi={toggleAiDrawer}
         isTtsOpen={isTtsOpen}
         onToggleTts={() => setIsTtsOpen((v) => !v)}
         isPenActive={isPenActive}
@@ -2190,6 +2214,20 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         onDeleteStudyNote={deleteStudyNote}
         onJumpToPage={(destPage) => scrollToPage(destPage, true)}
         getCurrentPageSnippet={getCurrentPdfPageText}
+      />
+
+      {/* 4.45. Single-Provider Google Gemini AI Study Assistant Drawer */}
+      <AiAssistantDrawer
+        isOpen={isAiOpen}
+        onClose={() => setIsAiOpen(false)}
+        ebookId={ebookId}
+        isSample={isSample}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        getPageText={getAiPageContext}
+        onJumpToPage={(destPage) => scrollToPage(destPage, true)}
+        onAddStudyNote={addStudyNote}
+        onNotify={showToast}
       />
 
       {/* 4.5. PDF Page Thumbnail Preview Grid Drawer */}

@@ -2,7 +2,8 @@
 from django.contrib import admin
 from .models import (
     EBookCategory, EBookAuthor, EBook, EBookFile,
-    StorageConnection, BookEntitlement, ReadingProgress, EBookCombo
+    StorageConnection, BookEntitlement, ReadingProgress, EBookCombo,
+    EBookContentChunk,
 )
 
 
@@ -91,3 +92,15 @@ class EBookComboAdmin(admin.ModelAdmin):
     filter_horizontal = ('ebooks',)
     readonly_fields = ('id', 'created_at', 'updated_at')
     ordering = ('display_order', '-created_at')
+
+
+@admin.register(EBookContentChunk)
+class EBookContentChunkAdmin(admin.ModelAdmin):
+    list_display = ('ebook', 'page_number', 'chapter_title', 'chunk_index', 'token_estimate', 'created_at')
+    list_filter = ('created_at',)
+    search_fields = ('ebook__title', 'chapter_title')
+    readonly_fields = ('id', 'ebook', 'file_id', 'page_number', 'chapter_title', 'chunk_index', 'token_estimate', 'content_hash', 'created_at')
+    exclude = ('embedding_json', 'content')
+
+    def has_add_permission(self, request):
+        return False

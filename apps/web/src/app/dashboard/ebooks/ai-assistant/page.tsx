@@ -42,6 +42,8 @@ interface AiAdminSummary {
   indexed_books: number;
   total_chunks: number;
   total_embeddings: number;
+  total_cached_answers?: number;
+  total_cache_hits?: number;
 }
 
 interface BookRagRow {
@@ -219,7 +221,7 @@ export default function AdminAiAssistantPage() {
       ) : config ? (
         <>
           {/* Live Status Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="bg-white rounded-xl border border-gray-100 p-4 shadow-xs">
               <p className="text-[11px] font-medium text-gray-500">AI স্ট্যাটাস</p>
               <p
@@ -251,6 +253,15 @@ export default function AdminAiAssistantPage() {
               <p className="text-[11px] font-medium text-gray-500">মোট চাঙ্ক / এম্বেডিং</p>
               <p className="text-lg font-bold text-gray-900 mt-1">
                 {toBengaliNumerals(summary?.total_chunks || 0)} / {toBengaliNumerals(summary?.total_embeddings || 0)}
+              </p>
+            </div>
+            <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4 shadow-xs col-span-2 lg:col-span-1">
+              <p className="text-[11px] font-medium text-emerald-800">স্থায়ী ক্যাশ (টোকেন সেভ)</p>
+              <p className="text-lg font-bold text-emerald-700 mt-1">
+                {toBengaliNumerals(summary?.total_cached_answers || 0)} উত্তর
+              </p>
+              <p className="text-[10px] text-emerald-700/80 mt-0.5">
+                মোট ক্যাশ হিট: {toBengaliNumerals(summary?.total_cache_hits || 0)} বার
               </p>
             </div>
           </div>

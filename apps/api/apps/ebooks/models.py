@@ -473,3 +473,41 @@ class EBookContentChunk(models.Model):
 
     def __str__(self):
         return f"Chunk({self.ebook_id} p.{self.page_number} #{self.chunk_index})"
+
+
+class EBookAiCachedAnswer(models.Model):
+    """
+    Permanent PostgreSQL L2 cache for stateless AI study answers.
+    Saves Gemini API tokens across Redis restarts and TTL expiry, and tracks
+    `hit_count` for cost-savings analytics inside the admin dashboard.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    cache_key = models.CharField(max_length=255, unique=True, db_index=True)
+    ebook = models.ForeignKey(
+        EBook,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='ai_cached_answers',
+    )
+    page_number = models.IntegerField(default=1)
+    action = models.CharField(max_length=40, default='custom')
+    source = models.CharField(max_length=32, default='page_context')
+    model = models.CharField(max_length=80, blank=True, default='')
+    answer = models.TextField()
+    citations_json = models.JSONField(default=list, blank=True)
+    hit_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_hit_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'ebook_ai_cached_answers'
+        verbose_name = 'সংরক্ষিত AI উত্তর ক্যাশ (AI Answer Cache)'
+        verbose_name_plural = 'সংরক্ষিত AI উত্তর ক্যাশসমূহ (AI Answer Caches)'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['ebook', 'page_number', 'action'], name='idx_ai_cache_ep_act'),
+        ]
+
+    def __str__(self):
+        return f"AiCache({self.ebook_id} p.{self.page_number} {self.action} hits={self.hit_count})"

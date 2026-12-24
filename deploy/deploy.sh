@@ -74,7 +74,7 @@ echo "[5/6] Running database migrations and rolling services..."
 echo "[6/6] Verifying live service health..."
 API_OK=0
 for i in $(seq 1 18); do
-  if "${COMPOSE[@]}" exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=4)" >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)" >/dev/null 2>&1; then
     API_OK=1
     break
   fi

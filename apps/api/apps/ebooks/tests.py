@@ -2292,6 +2292,158 @@ class BookWideRagTestCase(TestCase):
 
         invalidate_ai_runtime_config_cache()
 
+    def test_permanent_postgres_l2_answer_cache_survives_redis_flush(self):
+        from unittest.mock import patch, MagicMock
+        from apps.ebooks.models import EBookAiCachedAnswer
+        from apps.ebooks.ai_assistant_service import invalidate_ai_runtime_config_cache
+
+        invalidate_ai_runtime_config_cache()
+        self.client.force_login(self.student)
+
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": "√3 একটি অমূলদ সংখ্যা।"}]}}]}
+        ).encode("utf-8")
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+
+        env = {"GEMINI_API_KEY": "test-l2-key", "AI_ASSISTANT_ENABLED": "True"}
+        payload = {
+            "action": "explain_page",
+            "page_number": 7,
+            "page_context": "অমূলদ সংখ্যা প্রমাণ: √3",
+        }
+        with patch.dict(os.environ, env, clear=False), patch(
+            "apps.ebooks.ai_assistant_service.urllib.request.urlopen",
+            return_value=mock_resp,
+        ) as mock_open:
+            r1 = self.client.post(
+                f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                data=payload,
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertFalse(r1.json()["data"]["cached"])
+            self.assertEqual(mock_open.call_count, 1)
+            self.assertEqual(EBookAiCachedAnswer.objects.filter(ebook=self.ebook).count(), 1)
+
+            # Simulate Redis flush / 7-day expiry!
+            cache.clear()
+            invalidate_ai_runtime_config_cache()
+
+            r2 = self.client.post(
+                f"/api/v1/ebooks/{self.ebook.id}/ai-ask",
+                data=payload,
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertTrue(r2.json()["data"]["cached"])
+            self.assertIn("√3", r2.json()["data"]["answer"])
+            # Gemini was NOT called a second time -> 0 extra tokens!
+            self.assertEqual(mock_open.call_count, 1)
+
+            cached_row = EBookAiCachedAnswer.objects.get(ebook=self.ebook)
+            self.assertEqual(cached_row.hit_count, 1)
+
+            self.client.force_login(self.admin)
+            stats_resp = self.client.get("/api/v1/admin/ai-assistant/config")
+            self.assertEqual(stats_resp.json()["data"]["summary"]["total_cached_answers"], 1)
+            self.assertEqual(stats_resp.json()["data"]["summary"]["total_cache_hits"], 1)
+
+    def test_global_study_notes_and_flashcards_across_books(self):
+        other_book = EBook.objects.create(
+            title="পদার্থবিজ্ঞান দ্বিতীয় পত্র",
+            slug="physics-2nd-paper-global-notes",
+            category=self.ebook.category,
+            author=self.ebook.author,
+            regular_price=Decimal("250.00"),
+            status="PUBLISHED",
+        )
+        other_user = User.objects.create_user(
+            email="other_notes@porasuna.test",
+            password="pass-other-notes-123",
+        )
+        EBookStudyNote.objects.create(
+            user=self.student,
+            ebook=self.ebook,
+            page_number=12,
+            note_type="note",
+            color="sky",
+            quote_text="পীথাগোরাসের উপপাদ্য",
+            note_text="a² + b² = c²",
+            is_mastered=False,
+        )
+        EBookStudyNote.objects.create(
+            user=self.student,
+            ebook=self.ebook,
+            page_number=15,
+            note_type="flashcard",
+            color="emerald",
+            quote_text="√3 কি ধরনের সংখ্যা?",
+            note_text="অমূলদ সংখ্যা",
+            is_mastered=True,
+        )
+        EBookStudyNote.objects.create(
+            user=self.student,
+            ebook=other_book,
+            page_number=4,
+            note_type="highlight",
+            color="rose",
+            quote_text="F = ma",
+            note_text="নিউটনের দ্বিতীয় সূত্র",
+            is_mastered=False,
+        )
+        # Another student's note must never leak
+        EBookStudyNote.objects.create(
+            user=other_user,
+            ebook=other_book,
+            page_number=9,
+            note_type="flashcard",
+            color="yellow",
+            quote_text="SECRET_OTHER_USER",
+            note_text="SHOULD_NOT_APPEAR",
+        )
+
+        # Unauthenticated rejected
+        anon_resp = self.client.get("/api/v1/study-notes")
+        self.assertEqual(anon_resp.status_code, 401)
+
+        self.client.force_login(self.student)
+        resp = self.client.get("/api/v1/study-notes")
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()["data"]
+        self.assertEqual(payload["summary"]["total_notes"], 3)
+        self.assertEqual(payload["summary"]["total_sticky_notes"], 1)
+        self.assertEqual(payload["summary"]["total_highlights"], 1)
+        self.assertEqual(payload["summary"]["total_flashcards"], 1)
+        self.assertEqual(payload["summary"]["mastered_count"], 1)
+        self.assertEqual(payload["summary"]["unmastered_count"], 2)
+        self.assertEqual(payload["summary"]["books_count"], 2)
+        self.assertEqual(len(payload["items"]), 3)
+        self.assertEqual(len(payload["books"]), 2)
+        self.assertTrue(all("SECRET_OTHER_USER" not in i["quote_text"] for i in payload["items"]))
+        self.assertTrue(all(i["ebook_title"] for i in payload["items"]))
+
+        # Filter by book
+        by_book = self.client.get(f"/api/v1/study-notes?ebook_id={other_book.id}").json()["data"]
+        self.assertEqual(len(by_book["items"]), 1)
+        self.assertEqual(by_book["items"][0]["ebook_title"], other_book.title)
+
+        # Filter by note_type, color, mastered, and search query
+        fc_resp = self.client.get("/api/v1/study-notes?note_type=flashcard&mastered=true").json()["data"]
+        self.assertEqual(len(fc_resp["items"]), 1)
+        self.assertEqual(fc_resp["items"][0]["note_text"], "অমূলদ সংখ্যা")
+
+        q_resp = self.client.get("/api/v1/study-notes?q=পীথাগোরাস").json()["data"]
+        self.assertEqual(len(q_resp["items"]), 1)
+        self.assertEqual(q_resp["items"][0]["color"], "sky")
+
+        # Alias route works identically
+        alias_resp = self.client.get("/api/v1/library/study-notes")
+        self.assertEqual(alias_resp.status_code, 200)
+        self.assertEqual(alias_resp.json()["data"]["summary"]["total_notes"], 3)
+
 
 
 

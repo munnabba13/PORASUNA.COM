@@ -3,7 +3,7 @@ from django.contrib import admin
 from .models import (
     EBookCategory, EBookAuthor, EBook, EBookFile,
     StorageConnection, BookEntitlement, ReadingProgress, EBookCombo,
-    EBookContentChunk,
+    EBookContentChunk, EBookAiCachedAnswer,
 )
 
 
@@ -101,6 +101,17 @@ class EBookContentChunkAdmin(admin.ModelAdmin):
     search_fields = ('ebook__title', 'chapter_title')
     readonly_fields = ('id', 'ebook', 'file_id', 'page_number', 'chapter_title', 'chunk_index', 'token_estimate', 'content_hash', 'created_at')
     exclude = ('embedding_json', 'content')
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(EBookAiCachedAnswer)
+class EBookAiCachedAnswerAdmin(admin.ModelAdmin):
+    list_display = ('ebook', 'page_number', 'action', 'source', 'model', 'hit_count', 'last_hit_at', 'created_at')
+    list_filter = ('action', 'source', 'created_at')
+    search_fields = ('ebook__title', 'cache_key')
+    readonly_fields = ('id', 'cache_key', 'ebook', 'page_number', 'action', 'source', 'model', 'hit_count', 'last_hit_at', 'created_at')
 
     def has_add_permission(self, request):
         return False

@@ -21,6 +21,8 @@ import {
   Zap,
   RotateCcw,
   WifiOff,
+  Mic,
+  MicOff,
 } from "lucide-react";
 import { apiClient, PorasunaApiError } from "@/lib/api-client";
 import { toBengaliNumerals } from "@/lib/utils";
@@ -138,12 +140,130 @@ interface AiAssistantDrawerProps {
   onNotify?: (message: string, isError?: boolean) => void;
 }
 
+const SUPERSCRIPT_MAP: Record<string, string> = {
+  "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+  "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+  "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+  "n": "ⁿ", "i": "ⁱ", "x": "ˣ", "a": "ᵃ", "b": "ᵇ",
+};
+
+const SUBSCRIPT_MAP: Record<string, string> = {
+  "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+  "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+  "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
+};
+
+function toSuperscript(expr: string): string {
+  return expr
+    .split("")
+    .map((ch) => SUPERSCRIPT_MAP[ch] ?? ch)
+    .join("");
+}
+
+function toSubscript(expr: string): string {
+  return expr
+    .split("")
+    .map((ch) => SUBSCRIPT_MAP[ch] ?? ch)
+    .join("");
+}
+
+/**
+ * Convert raw LaTeX expressions (e.g. `\sqrt{3}`, `\frac{a}{b}`, `n^2`) into
+ * crisp textbook Unicode math notation with zero dangerouslySetInnerHTML.
+ */
+function formatMathExpression(raw: string): string {
+  let out = raw;
+  out = out.replace(/\\(?:text|mathrm|mathbf|mathit)\{([^{}]+)\}/g, "$1");
+  out = out.replace(/\\left\s*([()[\]{}|])/g, "$1");
+  out = out.replace(/\\right\s*([()[\]{}|])/g, "$1");
+  // Fractions: \frac{a}{b} -> (a/b)
+  for (let pass = 0; pass < 3; pass++) {
+    out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1/$2)");
+  }
+  // Roots: \sqrt[n]{x} and \sqrt{x}
+  out = out.replace(/\\sqrt\[([^{}\]]+)\]\{([^{}]+)\}/g, (_, n, x) => `${toSuperscript(n)}√(${x})`);
+  out = out.replace(/\\sqrt\{([^{}]+)\}/g, (_, x) => (x.length <= 2 ? `√${x}` : `√(${x})`));
+  out = out.replace(/\\sqrt\s+([a-zA-Z0-9])/g, "√$1");
+  // Common LaTeX symbols & Greek letters
+  const replacements: ReadonlyArray<[RegExp, string]> = [
+    [/\\times\b/g, "×"],
+    [/\\div\b/g, "÷"],
+    [/\\pm\b/g, "±"],
+    [/\\mp\b/g, "∓"],
+    [/\\cdot\b/g, "·"],
+    [/\\leq?\b/g, "≤"],
+    [/\\geq?\b/g, "≥"],
+    [/\\neq?\b/g, "≠"],
+    [/\\approx\b/g, "≈"],
+    [/\\equiv\b/g, "≡"],
+    [/\\propto\b/g, "∝"],
+    [/\\implies\b|\\Rightarrow\b/g, "⇒"],
+    [/\\iff\b|\\Leftrightarrow\b/g, "⇔"],
+    [/\\rightarrow\b|\\to\b/g, "→"],
+    [/\\leftarrow\b/g, "←"],
+    [/\\infty\b/g, "∞"],
+    [/\\sum\b/g, "∑"],
+    [/\\int\b/g, "∫"],
+    [/\\partial\b/g, "∂"],
+    [/\\degree\b|\\circ\b/g, "°"],
+    [/\\pi\b/g, "π"],
+    [/\\theta\b/g, "θ"],
+    [/\\alpha\b/g, "α"],
+    [/\\beta\b/g, "β"],
+    [/\\gamma\b/g, "γ"],
+    [/\\lambda\b/g, "λ"],
+    [/\\omega\b/g, "ω"],
+    [/\\mu\b/g, "μ"],
+    [/\\sigma\b/g, "σ"],
+    [/\\Delta\b/g, "Δ"],
+    [/\\Omega\b/g, "Ω"],
+    [/\\in\b/g, "∈"],
+    [/\\notin\b/g, "∉"],
+    [/\\subset\b/g, "⊂"],
+    [/\\cup\b/g, "∪"],
+    [/\\cap\b/g, "∩"],
+    [/\\therefore\b/g, "∴"],
+    [/\\because\b/g, "∵"],
+  ];
+  for (const [re, sym] of replacements) {
+    out = out.replace(re, sym);
+  }
+  // Superscripts & subscripts
+  out = out.replace(/\^\{([^{}]+)\}/g, (_, e) => {
+    const conv = toSuperscript(e);
+    return conv === e ? `^(${e})` : conv;
+  });
+  out = out.replace(/\^([0-9+\-nixab])/g, (_, e) => toSuperscript(e));
+  out = out.replace(/_\{([^{}]+)\}/g, (_, e) => {
+    const conv = toSubscript(e);
+    return conv === e ? `_${e}` : conv;
+  });
+  out = out.replace(/_([0-9+\-])/g, (_, e) => toSubscript(e));
+  // Clean stray backslashes before spaces/punctuation
+  out = out.replace(/\\[,;! ]/g, " ");
+  out = out.replace(/\\([{}])/g, "$1");
+  return out;
+}
+
+function looksLikeMath(text: string): boolean {
+  return (
+    /\\(sqrt|frac|times|div|pm|leq?|geq?|neq?|Rightarrow|implies|propto|pi|theta|alpha|beta|Delta|cdot|infty|sum)/.test(
+      text
+    ) || /[=^√×÷±≤≥≠⇒∝πθ]/.test(text)
+  );
+}
+
 /**
  * Pure React JSX inline formatter (XSS-safe; zero dangerouslySetInnerHTML).
- * Supports **bold**, *italic*, `inline code`, and balanced inline $math$.
+ * Supports **bold**, *italic*, `code/math` (auto-converting LaTeX like \sqrt{3}
+ * and n^2 into crisp textbook Unicode math), and balanced inline $math$.
  */
 function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] {
-  const parts = line.split(
+  const normalizedLine = line.replace(
+    /\\(?:sqrt(?:\[[^\]]+\])?\{[^{}]+\}|frac\{[^{}]+\}\{[^{}]+\}|times\b|div\b|pm\b|leq?\b|geq?\b|neq?\b|Rightarrow\b|implies\b|propto\b|pi\b|theta\b|alpha\b|beta\b|Delta\b|cdot\b|infty\b|therefore\b|because\b)/g,
+    (match) => formatMathExpression(match)
+  );
+  const parts = normalizedLine.split(
     /(\*\*[^*]+\*\*|`[^`]+`|\$(?!\s)(?:[^$\\]|\\.)+?(?<!\s)\$|\*(?!\s)[^*\n]+?(?<!\s)\*)/g
   );
   return parts.map((part, idx) => {
@@ -151,17 +271,29 @@ function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] 
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={key} className="font-semibold text-white">
-          {part.slice(2, -2)}
+          {renderInlineTokens(part.slice(2, -2), `${key}-b`)}
         </strong>
       );
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      const inner = part.slice(1, -1);
+      const formatted = formatMathExpression(inner);
+      if (looksLikeMath(inner) || looksLikeMath(formatted)) {
+        return (
+          <span
+            key={key}
+            className="inline-block px-1.5 py-0.5 mx-0.5 rounded-md bg-teal-950/75 border border-teal-400/35 text-teal-100 font-serif tracking-wide text-[13.5px] leading-snug"
+          >
+            {formatted}
+          </span>
+        );
+      }
       return (
         <code
           key={key}
           className="px-1 py-0.5 rounded bg-slate-950/90 border border-slate-700/80 text-emerald-300 font-mono text-[12px]"
         >
-          {part.slice(1, -1)}
+          {formatted}
         </code>
       );
     }
@@ -172,9 +304,9 @@ function renderInlineTokens(line: string, keyPrefix: string): React.ReactNode[] 
         return (
           <span
             key={key}
-            className="px-1 py-0.5 rounded bg-slate-950/75 border border-teal-500/25 text-teal-200 font-mono text-[12px]"
+            className="inline-block px-1.5 py-0.5 mx-0.5 rounded-md bg-teal-950/75 border border-teal-400/35 text-teal-100 font-serif tracking-wide text-[13.5px] leading-snug"
           >
-            {inner}
+            {formatMathExpression(inner)}
           </span>
         );
       }
@@ -276,11 +408,11 @@ function SafeAssistantText({ text }: { text: string }) {
       flushList(i);
       const startIdx = i;
       if (trimmed.endsWith("$$") && trimmed.length > 4) {
-        const expr = trimmed.slice(2, -2).trim();
+        const expr = formatMathExpression(trimmed.slice(2, -2).trim());
         blocks.push(
           <div
             key={`math-${startIdx}`}
-            className="my-1.5 px-3 py-2 rounded-xl bg-slate-950/90 border border-teal-500/30 text-teal-200 font-mono text-[12px] overflow-x-auto text-center"
+            className="my-1.5 px-3 py-2 rounded-xl bg-teal-950/75 border border-teal-400/35 text-teal-100 font-serif text-[14.5px] tracking-wide overflow-x-auto text-center"
           >
             {expr}
           </div>
@@ -303,9 +435,9 @@ function SafeAssistantText({ text }: { text: string }) {
       blocks.push(
         <div
           key={`math-${startIdx}`}
-          className="my-1.5 px-3 py-2 rounded-xl bg-slate-950/90 border border-teal-500/30 text-teal-200 font-mono text-[12px] overflow-x-auto text-center whitespace-pre-wrap"
+          className="my-1.5 px-3 py-2 rounded-xl bg-teal-950/75 border border-teal-400/35 text-teal-100 font-serif text-[14.5px] tracking-wide overflow-x-auto text-center whitespace-pre-wrap"
         >
-          {mathLines.join("\n").trim()}
+          {formatMathExpression(mathLines.join("\n").trim())}
         </div>
       );
       continue;
@@ -496,12 +628,95 @@ export function AiAssistantDrawer({
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const [voiceLang, setVoiceLang] = useState<"bn-BD" | "en-US">("bn-BD");
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const audioSessionRef = useRef<number>(0);
+  const recognitionRef = useRef<any>(null);
+  const voiceBaseTextRef = useRef<string>("");
   const scrollBottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const stopVoiceTyping = useCallback(() => {
+    try {
+      recognitionRef.current?.stop?.();
+    } catch {}
+    recognitionRef.current = null;
+    setIsListening(false);
+    setVoiceStatus(null);
+  }, []);
+
+  const toggleVoiceTyping = useCallback(() => {
+    if (isListening) {
+      stopVoiceTyping();
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      onNotify?.(
+        "এই ব্রাউজারে ভয়েস টাইপিং সাপোর্ট করে না। অনুগ্রহ করে Chrome, Safari বা Edge ব্যবহার করুন।",
+        true
+      );
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = voiceLang;
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      voiceBaseTextRef.current = question.trim() ? `${question.trim()} ` : "";
+
+      rec.onstart = () => {
+        setIsListening(true);
+        setVoiceStatus(
+          voiceLang === "bn-BD"
+            ? "শুনছি... বাংলায় প্রশ্ন বলুন"
+            : "Listening... speak your question"
+        );
+      };
+      rec.onresult = (event: any) => {
+        let finalChunk = "";
+        let interimChunk = "";
+        for (let i = 0; i < event.results.length; i++) {
+          const transcript = event.results[i][0]?.transcript || "";
+          if (event.results[i].isFinal) finalChunk += transcript;
+          else interimChunk += transcript;
+        }
+        const combined = `${voiceBaseTextRef.current}${finalChunk}${interimChunk}`.slice(
+          0,
+          MAX_QUESTION_CHARS
+        );
+        setQuestion(combined);
+      };
+      rec.onerror = (event: any) => {
+        const code = event?.error;
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          onNotify?.("মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন।", true);
+        } else if (code === "no-speech") {
+          onNotify?.("কোনো কথা শোনা যায়নি। আবার চেষ্টা করুন।", true);
+        } else if (code !== "aborted") {
+          onNotify?.("ভয়েস টাইপিং চালু করা যায়নি।", true);
+        }
+        stopVoiceTyping();
+      };
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+        setVoiceStatus(null);
+      };
+      recognitionRef.current = rec;
+      rec.start();
+    } catch {
+      stopVoiceTyping();
+      onNotify?.("ভয়েস টাইপিং চালু করা যায়নি।", true);
+    }
+  }, [isListening, voiceLang, question, onNotify, stopVoiceTyping]);
 
   const stopAudio = useCallback(() => {
     audioSessionRef.current += 1;
@@ -518,26 +733,57 @@ export function AiAssistantDrawer({
     setLoadingAudioId(null);
   }, []);
 
-  // Reset conversation and quota cleanly if the active book changes
+  // Reset/restore conversation cleanly when active book changes (persisted in sessionStorage)
   useEffect(() => {
     stopAudio();
-    setMessages([]);
+    stopVoiceTyping();
     setQuota(null);
     setQuotaError(null);
     setErrorMsg(null);
     setQuestion("");
     setLastAskedPage(null);
-  }, [ebookId, isSample, stopAudio]);
+    if (typeof window !== "undefined" && ebookId) {
+      try {
+        const saved = window.sessionStorage.getItem(
+          `porasuna_ai_chat_${ebookId}_${isSample ? "sample" : "full"}`
+        );
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            setMessages(parsed.slice(-20));
+            return;
+          }
+        }
+      } catch {}
+    }
+    setMessages([]);
+  }, [ebookId, isSample, stopAudio, stopVoiceTyping]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !ebookId) return;
+    try {
+      const key = `porasuna_ai_chat_${ebookId}_${isSample ? "sample" : "full"}`;
+      if (messages.length === 0) {
+        window.sessionStorage.removeItem(key);
+      } else {
+        window.sessionStorage.setItem(key, JSON.stringify(messages.slice(-20)));
+      }
+    } catch {}
+  }, [messages, ebookId, isSample]);
 
   useEffect(() => {
     if (!isOpen) {
       stopAudio();
+      stopVoiceTyping();
     }
-  }, [isOpen, stopAudio]);
+  }, [isOpen, stopAudio, stopVoiceTyping]);
 
   useEffect(() => {
-    return () => stopAudio();
-  }, [stopAudio]);
+    return () => {
+      stopAudio();
+      stopVoiceTyping();
+    };
+  }, [stopAudio, stopVoiceTyping]);
 
   // Close drawer with Escape (only when not exiting browser fullscreen)
   useEffect(() => {
@@ -1271,11 +1517,18 @@ export function AiAssistantDrawer({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            stopVoiceTyping();
             sendAsk("custom", question);
           }}
           className="px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-800 bg-slate-950/95 shrink-0 space-y-1.5"
         >
-          <div className="flex items-end gap-2">
+          {voiceStatus && (
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-rose-950/60 border border-rose-500/40 text-[11px] text-rose-200 animate-pulse">
+              <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+              <span>{voiceStatus}</span>
+            </div>
+          )}
+          <div className="flex items-end gap-1.5">
             <textarea
               ref={textareaRef}
               value={question}
@@ -1287,15 +1540,34 @@ export function AiAssistantDrawer({
                   !e.nativeEvent.isComposing
                 ) {
                   e.preventDefault();
+                  stopVoiceTyping();
                   sendAsk("custom", question);
                 }
               }}
               rows={2}
               maxLength={MAX_QUESTION_CHARS}
               disabled={asking || isUnavailable || isQuotaExhausted}
-              placeholder="এই পৃষ্ঠা থেকে যা জানতে চান লিখুন..."
+              placeholder="এই পৃষ্ঠা থেকে যা জানতে চান লিখুন বা মাইকে বলুন..."
               className="flex-1 resize-none rounded-xl bg-slate-900 border border-slate-700/90 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40 px-3 py-2 text-[13px] text-slate-100 placeholder:text-slate-500 disabled:opacity-50"
             />
+            <button
+              type="button"
+              onClick={toggleVoiceTyping}
+              disabled={asking || isUnavailable || isQuotaExhausted}
+              title={
+                isListening
+                  ? "ভয়েস টাইপিং বন্ধ করুন"
+                  : `ভয়েস টাইপিং শুরু করুন (${voiceLang === "bn-BD" ? "বাংলা" : "English"})`
+              }
+              aria-label="ভয়েস টাইপিং"
+              className={`h-10 w-10 rounded-xl border flex items-center justify-center shrink-0 transition disabled:opacity-45 ${
+                isListening
+                  ? "bg-rose-600 hover:bg-rose-500 border-rose-400 text-white animate-pulse"
+                  : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-emerald-300"
+              }`}
+            >
+              {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
             <button
               type="submit"
               disabled={asking || isUnavailable || isQuotaExhausted || !question.trim()}
@@ -1310,10 +1582,23 @@ export function AiAssistantDrawer({
               )}
             </button>
           </div>
-          <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5">
-            <span>Enter পাঠাতে • Shift+Enter নতুন লাইন</span>
+          <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="truncate">Enter পাঠাতে • Shift+Enter নতুন লাইন</span>
+              <button
+                type="button"
+                onClick={() => {
+                  stopVoiceTyping();
+                  setVoiceLang((l) => (l === "bn-BD" ? "en-US" : "bn-BD"));
+                }}
+                title="ভয়েস টাইপিংয়ের ভাষা বদলান"
+                className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-emerald-300 font-semibold shrink-0 hover:bg-slate-800"
+              >
+                {voiceLang === "bn-BD" ? "🎤 বাং" : "🎤 EN"}
+              </button>
+            </div>
             <span
-              className={`font-mono ${
+              className={`font-mono shrink-0 ${
                 question.length >= MAX_QUESTION_CHARS - 50 ? "text-amber-400" : ""
               }`}
             >

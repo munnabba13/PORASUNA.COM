@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { BookOpen, BookMarked, ArrowRight, Sparkles, AlertCircle, ShieldAlert, Lock } from "lucide-react";
+import { BookOpen, BookMarked, ArrowRight, Sparkles, AlertCircle, ShieldAlert, Lock, Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getSessionEndReason, SessionEndReason } from "@/lib/auth-storage";
@@ -82,12 +82,27 @@ export default function LibraryPage() {
           </div>
         </div>
 
-        <Button asChild variant="outline" className="text-xs font-semibold">
-          <Link href="/ebooks">
-            <Sparkles className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
-            <span>{t("library_explore_more")}</span>
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            className="text-xs font-semibold bg-gradient-to-r from-[#0B836C] to-indigo-600 hover:from-[#075E59] hover:to-indigo-700 text-white shadow-sm"
+          >
+            <Link href="/library/notes">
+              <Layers className="h-3.5 w-3.5 mr-1.5" />
+              <span>
+                {language === "en"
+                  ? "All Notes & Flashcards"
+                  : "আমার সব নোট ও ফ্ল্যাশকার্ড"}
+              </span>
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="text-xs font-semibold">
+            <Link href="/ebooks">
+              <Sparkles className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
+              <span>{t("library_explore_more")}</span>
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {loading ? (

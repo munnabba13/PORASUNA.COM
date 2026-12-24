@@ -1622,8 +1622,8 @@ def _serialize_bookmark(b: EBookBookmark) -> Dict[str, Any]:
     }
 
 
-def _serialize_study_note(n: EBookStudyNote) -> Dict[str, Any]:
-    return {
+def _serialize_study_note(n: EBookStudyNote, include_book: bool = False) -> Dict[str, Any]:
+    item: Dict[str, Any] = {
         "id": str(n.id),
         "ebook_id": str(n.ebook_id),
         "page_number": n.page_number,
@@ -1635,6 +1635,12 @@ def _serialize_study_note(n: EBookStudyNote) -> Dict[str, Any]:
         "created_at": n.created_at.isoformat(),
         "updated_at": n.updated_at.isoformat(),
     }
+    if include_book and n.ebook_id and getattr(n, "ebook", None) is not None:
+        item["ebook_title"] = n.ebook.title
+        item["ebook_slug"] = n.ebook.slug
+        item["ebook_cover_url"] = _resolve_cover_url(n.ebook.cover_image_url) or ""
+        item["category_name"] = n.ebook.category.name if n.ebook.category_id and n.ebook.category else ""
+    return item
 
 
 def _compute_reading_stats(user: User) -> Dict[str, Any]:
@@ -1726,6 +1732,105 @@ def delete_bookmark_endpoint(request, ebook_id: str, bookmark_id: str):
     if not deleted:
         raise NotFoundException("বুকমার্ক পাওয়া যায়নি।")
     return {"success": True, "message": "বুকমার্ক মুছে ফেলা হয়েছে।"}
+
+
+@router.get("/study-notes", summary="List all saved study notes and flashcards across every book")
+@router.get("/library/study-notes", summary="Alias for all saved study notes and flashcards")
+def list_all_study_notes_endpoint(
+    request,
+    ebook_id: str = None,
+    note_type: str = None,
+    color: str = None,
+    mastered: str = None,
+    q: str = None,
+    limit: int = 200,
+):
+    user = get_authenticated_user(request)
+    base_qs = EBookStudyNote.objects.filter(user=user)
+
+    # Accurate global summary across all books (unfiltered)
+    agg = base_qs.aggregate(
+        total_notes=models.Count("id"),
+        total_highlights=models.Count("id", filter=models.Q(note_type="highlight")),
+        total_sticky_notes=models.Count("id", filter=models.Q(note_type="note")),
+        total_flashcards=models.Count("id", filter=models.Q(note_type="flashcard")),
+        mastered_count=models.Count("id", filter=models.Q(is_mastered=True)),
+        books_count=models.Count("ebook_id", distinct=True),
+    )
+    total_notes = agg["total_notes"] or 0
+    mastered_count = agg["mastered_count"] or 0
+
+    book_rows = (
+        base_qs.values(
+            "ebook_id",
+            "ebook__title",
+            "ebook__slug",
+            "ebook__cover_image_url",
+        )
+        .annotate(
+            notes_count=models.Count("id"),
+            flashcards_count=models.Count("id", filter=models.Q(note_type="flashcard")),
+        )
+        .order_by("-notes_count", "ebook__title")
+    )
+    books_payload = [
+        {
+            "ebook_id": str(b["ebook_id"]),
+            "title": b["ebook__title"] or "",
+            "slug": b["ebook__slug"] or "",
+            "cover_image_url": _resolve_cover_url(b["ebook__cover_image_url"]) or "",
+            "notes_count": b["notes_count"] or 0,
+            "flashcards_count": b["flashcards_count"] or 0,
+        }
+        for b in book_rows
+    ]
+
+    filtered_qs = base_qs.select_related("ebook", "ebook__category").order_by(
+        "-updated_at", "-created_at"
+    )
+    if ebook_id and ebook_id.strip():
+        raw_bid = ebook_id.strip()
+        try:
+            parsed_bid = uuid.UUID(raw_bid)
+            filtered_qs = filtered_qs.filter(ebook_id=parsed_bid)
+        except (ValueError, AttributeError):
+            filtered_qs = filtered_qs.filter(ebook__slug=raw_bid)
+    if note_type and note_type in {"highlight", "note", "flashcard"}:
+        filtered_qs = filtered_qs.filter(note_type=note_type)
+    if color and color in {"yellow", "emerald", "sky", "rose"}:
+        filtered_qs = filtered_qs.filter(color=color)
+    if mastered is not None and mastered.strip().lower() in {"true", "false"}:
+        filtered_qs = filtered_qs.filter(is_mastered=(mastered.strip().lower() == "true"))
+    if q and q.strip():
+        term = q.strip()[:120]
+        filtered_qs = filtered_qs.filter(
+            models.Q(quote_text__icontains=term)
+            | models.Q(note_text__icontains=term)
+            | models.Q(ebook__title__icontains=term)
+        )
+
+    safe_limit = max(1, min(int(limit or 200), 500))
+    items = [
+        _serialize_study_note(n, include_book=True)
+        for n in filtered_qs[:safe_limit]
+    ]
+
+    return {
+        "success": True,
+        "data": {
+            "items": items,
+            "books": books_payload,
+            "summary": {
+                "total_notes": total_notes,
+                "total_highlights": agg["total_highlights"] or 0,
+                "total_sticky_notes": agg["total_sticky_notes"] or 0,
+                "total_flashcards": agg["total_flashcards"] or 0,
+                "mastered_count": mastered_count,
+                "unmastered_count": max(0, total_notes - mastered_count),
+                "books_count": agg["books_count"] or 0,
+            },
+        },
+    }
 
 
 @router.get("/ebooks/{ebook_id}/study-notes", summary="List user highlights and sticky notes")
@@ -3151,9 +3256,9 @@ def admin_build_ebook_ai_index(request, ebook_id: str, generate_embeddings: bool
 
 @router.get("/admin/ai-assistant/config", summary="Get live AI assistant configuration, stats, and per-book RAG status")
 def admin_get_ai_assistant_config(request):
-    from django.db.models import Count, Q
+    from django.db.models import Count, Q, Sum
     from apps.ebooks.ai_assistant_service import get_public_safe_ai_config
-    from apps.ebooks.models import EBookContentChunk
+    from apps.ebooks.models import EBookContentChunk, EBookAiCachedAnswer
 
     check_capability(request, "ebooks.view_and_edit")
     config_data = get_public_safe_ai_config()
@@ -3186,6 +3291,11 @@ def admin_get_ai_assistant_config(request):
             "embeddings_count": int(st["embeddings_count"]) if st else 0,
         })
 
+    cache_agg = EBookAiCachedAnswer.objects.aggregate(
+        total_cached=Count("id"),
+        total_hits=Sum("hit_count"),
+    )
+
     return build_success_envelope({
         "config": config_data,
         "summary": {
@@ -3193,6 +3303,8 @@ def admin_get_ai_assistant_config(request):
             "indexed_books": len(stats_by_book),
             "total_chunks": EBookContentChunk.objects.count(),
             "total_embeddings": EBookContentChunk.objects.exclude(embedding_json=[]).count(),
+            "total_cached_answers": int(cache_agg.get("total_cached") or 0),
+            "total_cache_hits": int(cache_agg.get("total_hits") or 0),
         },
         "books": books_list,
     }, request=request)

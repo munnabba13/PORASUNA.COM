@@ -386,19 +386,40 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("porasuna_lang") as Language;
-      if (saved === "bn" || saved === "en") {
-        setLanguageState(saved);
-        document.documentElement.lang = saved;
+      document.documentElement.setAttribute("translate", "no");
+      document.documentElement.classList.add("notranslate");
+      try {
+        const saved = localStorage.getItem("porasuna_lang") as Language;
+        if (saved === "bn" || saved === "en") {
+          setLanguageState(saved);
+          document.documentElement.lang = saved;
+        } else {
+          document.documentElement.lang = "bn";
+        }
+      } catch {
+        document.documentElement.lang = "bn";
       }
+
+      const handleStorage = (e: StorageEvent) => {
+        if (e.key === "porasuna_lang" && (e.newValue === "bn" || e.newValue === "en")) {
+          setLanguageState(e.newValue);
+          document.documentElement.lang = e.newValue;
+        }
+      };
+      window.addEventListener("storage", handleStorage);
+      return () => window.removeEventListener("storage", handleStorage);
     }
   }, []);
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
     if (typeof window !== "undefined") {
-      localStorage.setItem("porasuna_lang", lang);
+      try {
+        localStorage.setItem("porasuna_lang", lang);
+      } catch {}
       document.documentElement.lang = lang;
+      document.documentElement.setAttribute("translate", "no");
+      document.documentElement.classList.add("notranslate");
       window.dispatchEvent(new Event("languagechange"));
     }
   };

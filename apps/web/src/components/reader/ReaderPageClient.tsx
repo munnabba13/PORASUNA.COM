@@ -17,7 +17,7 @@ import { apiClient } from "@/lib/api-client";
 import { getAccessToken, setStoredUserInfo } from "@/lib/auth-storage";
 import { hasOfflineBook } from "@/lib/offline-vault";
 import { usePlatformSettings } from "@/lib/platform-settings-context";
-import { Loader2 } from "lucide-react";
+import { ReaderLoadingOverlay } from "./ReaderLoadingOverlay";
 
 interface ReaderPageClientProps {
   ebookId: string;
@@ -227,9 +227,14 @@ export function ReaderPageClient({
 
   if (loading || !clientReady) {
     return (
-      <div className="fixed inset-0 bg-slate-950 flex flex-col items-center justify-center text-white gap-3 z-50">
-        <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
-        <p className="text-sm text-slate-400">সিকিউর ডিআরএম রিডার লোড হচ্ছে...</p>
+      <div className="fixed inset-0 z-50 bg-slate-950">
+        <ReaderLoadingOverlay
+          loadingMessage="বইয়ের তথ্য ও নিরাপদ রিডার প্রস্তুত হচ্ছে..."
+          detailMessage="অনুগ্রহ করে একটু অপেক্ষা করুন — ফন্ট ও পেজ বিল্ড এর পরের ধাপে শুরু হবে।"
+          isFirstTimeLoad={false}
+          progress={8}
+          overlayMode="full"
+        />
       </div>
     );
   }

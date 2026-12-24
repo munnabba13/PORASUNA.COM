@@ -265,6 +265,24 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   // Loading & Document states
   const [loadingDoc, setLoadingDoc] = useState<boolean>(true);
   const [loadingMessage, setLoadingMessage] = useState<string>("নিরাপদ বই লোড হচ্ছে...");
+  const [loadingDetail, setLoadingDetail] = useState<string>(
+    "বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।"
+  );
+  const [loadingProgress, setLoadingProgress] = useState<number>(8);
+  const [isOfflineLoad, setIsOfflineLoad] = useState<boolean>(false);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((message: string, isError: boolean = false) => {
+    setToast({ message, isError });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2800);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
   const [isFirstTimeLoad] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     try {
@@ -372,6 +390,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     try {
       if (isSavedOffline) {
         await removeOfflineCopy();
+        showToast("অফলাইন কপি মুছে ফেলা হয়েছে");
         return;
       }
       await saveForOffline({
@@ -395,8 +414,9 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         forensicMeta,
         watermarkText,
       });
+      showToast("বইটি অফলাইনের জন্য এনক্রিপ্টেড সেভ হয়েছে ✓");
     } catch (err: any) {
-      alert(err?.message || "অফলাইনে সংরক্ষণ করা যায়নি।");
+      showToast(err?.message || "অফলাইনে সংরক্ষণ করা যায়নি।", true);
     }
   }, [
     isSavedOffline,
@@ -406,6 +426,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     readerIdentity,
     forensicMeta,
     watermarkText,
+    showToast,
   ]);
 
   // Secondary DOM References
@@ -650,14 +671,16 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
   const handleDownloadBook = useCallback(async () => {
     if (!streamUrlRef.current || !canDownload || downloading) return;
     setDownloading(true);
+    showToast("ডাউনলোড শুরু হচ্ছে...");
     try {
       await downloadProtectedEbook(streamUrlRef.current, title || ebookId, "pdf");
+      showToast("ডাউনলোড সম্পন্ন হয়েছে ✓");
     } catch (err: any) {
-      alert(err?.message || "ফাইল ডাউনলোড করা যায়নি।");
+      showToast(err?.message || "ফাইল ডাউনলোড করা যায়নি।", true);
     } finally {
       setDownloading(false);
     }
-  }, [canDownload, downloading, title, ebookId]);
+  }, [canDownload, downloading, title, ebookId, showToast]);
 
   // Fit-Width scale calculator (accounts for Two-Page Spread on desktop)
   const calculateFitWidthScale = useCallback((modeOverride?: PageLayoutMode) => {
@@ -1022,10 +1045,13 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     async function initializeSecureStream() {
       setLoadingDoc(true);
       setErrorMessage(null);
+      setLoadingProgress(10);
       setLoadingMessage("নিরাপদ রিডার লাইসেন্স যাচাই হচ্ছে...");
+      setLoadingDetail("বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।");
 
       try {
         const fingerprint = await getDeviceFingerprint();
+        setLoadingProgress(18);
         setLoadingMessage("পিডিএফ ইঞ্জিন প্রস্তুত হচ্ছে...");
 
         // Load PDF.js engine first so both offline vault & online HTTP 206 streaming can use it
@@ -1034,15 +1060,24 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
           throw new Error("পিডিএফ রিডার ইঞ্জিন চালু করা সম্ভব হয়নি।");
         }
         if (isCancelled) return;
+        setLoadingProgress(26);
 
         const openPdfFromBytes = async (rawBytes: Uint8Array) => {
           pdfBytesRef.current = rawBytes;
+          setLoadingMessage("পিডিএফ ফন্ট এবং পেজ বিল্ড হচ্ছে...");
           const bufTask = pdfjs.getDocument({
             data: rawBytes,
             cMapUrl: "/pdfjs/cmaps/",
             cMapPacked: true,
             standardFontDataUrl: "/pdfjs/standard_fonts/",
           });
+          bufTask.onProgress = (p: { loaded?: number; total?: number }) => {
+            if (isCancelled) return;
+            if (p?.total && p.total > 0 && p.loaded !== undefined) {
+              const pct = Math.min(100, Math.round((p.loaded / p.total) * 100));
+              setLoadingProgress(65 + Math.round(pct * 0.2));
+            }
+          };
           return bufTask.promise;
         };
 
@@ -1050,17 +1085,22 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         const isOfflineNow = typeof navigator !== "undefined" && !navigator.onLine;
 
         if (isOfflineNow && !isAdminPreview) {
+          setIsOfflineLoad(true);
+          setLoadingProgress(35);
+          setLoadingMessage("অফলাইন ভল্ট থেকে বইটি পড়া হচ্ছে...");
           const offlineBook = await getOfflineBook({ ebookId, fileId, isSample, fingerprint });
           if (offlineBook) {
             setReaderIdentity(offlineBook.readerIdentity || "");
             setForensicMeta(offlineBook.forensicMeta || null);
             setIsOfflinePlayback(true);
+            setLoadingProgress(62);
             doc = await openPdfFromBytes(offlineBook.bytes);
           }
         }
 
         if (!doc) {
           try {
+            setIsOfflineLoad(false);
             const session = await acquireReaderSession({
               ebookId,
               fileId,
@@ -1079,7 +1119,9 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
             setForensicMeta(session.forensicMeta || null);
             setIsOfflinePlayback(false);
 
+            setLoadingProgress(32);
             setLoadingMessage("পেজ স্ট্রিম লোড হচ্ছে...");
+            setLoadingDetail("বইয়ের সাইজ বড় হওয়ায় পেজ ও ফন্ট বিল্ড হতে কিছুক্ষণ সময় লাগছে।");
             try {
               const loadingTask = pdfjs.getDocument({
                 url: session.streamUrl,
@@ -1095,10 +1137,38 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
                 cMapPacked: true,
                 standardFontDataUrl: "/pdfjs/standard_fonts/",
               });
+              loadingTask.onProgress = (p: { loaded?: number; total?: number }) => {
+                if (isCancelled) return;
+                if (p?.loaded !== undefined) {
+                  const mbLoaded = (p.loaded / (1024 * 1024)).toFixed(1);
+                  if (p.total && p.total > 0) {
+                    const pct = Math.min(100, Math.round((p.loaded / p.total) * 100));
+                    const mbTotal = (p.total / (1024 * 1024)).toFixed(1);
+                    setLoadingProgress(32 + Math.round(pct * 0.45));
+                    setLoadingMessage(`পেজ স্ট্রিম লোড হচ্ছে... (${mbLoaded} / ${mbTotal} MB)`);
+                  } else {
+                    setLoadingMessage(`পেজ স্ট্রিম লোড হচ্ছে... (${mbLoaded} MB)`);
+                  }
+                }
+              };
               doc = await loadingTask.promise;
             } catch (streamErr) {
               console.warn("Range streaming fallback to AES-GCM cipher stream:", streamErr);
-              const plainBytes = await fetchDecryptedBookBytes(session, fingerprint);
+              setLoadingMessage("এনক্রিপ্টেড বই ডাউনলোড হচ্ছে...");
+              const plainBytes = await fetchDecryptedBookBytes(session, fingerprint, (info) => {
+                if (isCancelled) return;
+                if (info.phase === "decrypt") {
+                  setLoadingProgress(65);
+                  setLoadingMessage("বই ডিক্রিপ্ট হচ্ছে...");
+                  return;
+                }
+                if (info.percent !== null && info.totalBytes > 0) {
+                  const mbLoaded = (info.loadedBytes / (1024 * 1024)).toFixed(1);
+                  const mbTotal = (info.totalBytes / (1024 * 1024)).toFixed(1);
+                  setLoadingProgress(34 + Math.round(info.percent * 0.30));
+                  setLoadingMessage(`বই ডাউনলোড হচ্ছে... (${mbLoaded} / ${mbTotal} MB)`);
+                }
+              });
               if (isCancelled) return;
               doc = await openPdfFromBytes(plainBytes);
             }
@@ -1132,9 +1202,12 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
             if (!isAdminPreview) {
               const offlineBook = await getOfflineBook({ ebookId, fileId, isSample, fingerprint });
               if (offlineBook) {
+                setIsOfflineLoad(true);
                 setReaderIdentity(offlineBook.readerIdentity || "");
                 setForensicMeta(offlineBook.forensicMeta || null);
                 setIsOfflinePlayback(true);
+                setLoadingProgress(60);
+                setLoadingMessage("অফলাইন ভল্ট থেকে বইটি খোলা হচ্ছে...");
                 doc = await openPdfFromBytes(offlineBook.bytes);
               } else {
                 throw onlineErr;
@@ -1147,6 +1220,9 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
 
         if (isCancelled) return;
 
+        setLoadingProgress(84);
+        setLoadingMessage(`মোট ${doc.numPages}টি পৃষ্ঠা প্রস্তুত হচ্ছে...`);
+        setLoadingDetail("প্রথম পৃষ্ঠা ও সূচিপত্র বিল্ড করা হচ্ছে — প্রায় প্রস্তুত!");
         setPdfDoc(doc);
         setTotalPages(doc.numPages);
 
@@ -1214,6 +1290,10 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         } catch (tocErr) {
           console.warn("TOC outline extraction note:", tocErr);
         }
+        if (!isCancelled) {
+          setLoadingProgress(96);
+          setLoadingMessage("বই সম্পূর্ণ প্রস্তুত হচ্ছে...");
+        }
       } catch (err: any) {
         if (!isCancelled) {
           console.error("Reader initialization error:", err);
@@ -1221,6 +1301,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
         }
       } finally {
         if (!isCancelled) {
+          setLoadingProgress(100);
           setLoadingDoc(false);
         }
       }
@@ -1233,7 +1314,7 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [ebookId, fileId, isSample, isAdminPreview, setTotalPages, setIsOfflinePlayback]);
+  }, [ebookId, fileId, isSample, isAdminPreview, setTotalPages, setIsOfflinePlayback, reloadNonce]);
 
   // Clear LRU canvas pool when switching books or unmounting
   useEffect(() => {
@@ -1608,12 +1689,47 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
           </>
         )}
 
+        {toast && (
+          <div
+            role="status"
+            className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
+              toast.isError
+                ? "bg-rose-950/95 border-rose-500/60 text-rose-100"
+                : "bg-slate-900/95 border-emerald-500/50 text-emerald-200"
+            }`}
+          >
+            {toast.message}
+          </div>
+        )}
+
         {loadingDoc ? (
           <ReaderLoadingOverlay
             loadingMessage={loadingMessage}
+            detailMessage={loadingDetail}
+            progress={loadingProgress}
+            isOffline={isOfflineLoad}
             isFirstTimeLoad={isFirstTimeLoad}
-            subtitle="নিরাপদ রিডার প্রস্তুত হচ্ছে..."
+            subtitle="বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।"
             overlayMode="full"
+            stages={[
+              {
+                label: "লাইসেন্স",
+                done: loadingProgress >= 20,
+                active: loadingProgress < 20,
+              },
+              {
+                label: isOfflineLoad ? "অফলাইন রিড" : "ডাউনলোড ও স্ট্রিম",
+                done: loadingProgress >= 75,
+                active: loadingProgress >= 20 && loadingProgress < 75,
+              },
+              {
+                label: "ফন্ট ও পেজ বিল্ড",
+                done: loadingProgress >= 98,
+                active: loadingProgress >= 75 && loadingProgress < 98,
+              },
+            ]}
+            onRetry={() => setReloadNonce((n) => n + 1)}
+            onCancel={onClose}
           />
         ) : errorMessage ? (
           <div className="h-full flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto">
@@ -1621,7 +1737,14 @@ export const CanvasReader: React.FC<CanvasReaderProps> = ({
             <h3 className="text-base font-bold text-white mb-1">ই-বুকটি লোড করা সম্ভব হয়নি</h3>
             <p className="text-xs text-slate-400 leading-relaxed mb-6">{errorMessage}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              <Button
+                size="sm"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                আবার চেষ্টা করুন
+              </Button>
+              <Button asChild variant="outline" size="sm">
                 <Link href={`/login?redirect=${encodeURIComponent(`/reader/${ebookId}`)}`}>লগইন করুন</Link>
               </Button>
               <Button asChild variant="outline" size="sm">

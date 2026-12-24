@@ -98,6 +98,82 @@ export async function acquireReaderSession(params: {
   }
 }
 
+export interface BookLoadProgressInfo {
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number | null;
+  phase: "download" | "decrypt";
+}
+
+async function readResponseTextWithProgress(
+  res: Response,
+  onProgress?: (info: BookLoadProgressInfo) => void
+): Promise<string> {
+  const totalBytes = parseInt(res.headers.get("content-length") || "0", 10) || 0;
+  if (!res.body || typeof res.body.getReader !== "function") {
+    return res.text();
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loadedBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loadedBytes += value.byteLength;
+      onProgress?.({
+        loadedBytes,
+        totalBytes,
+        percent: totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : null,
+        phase: "download",
+      });
+    }
+  }
+  const merged = new Uint8Array(loadedBytes);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(merged);
+}
+
+async function readResponseBytesWithProgress(
+  res: Response,
+  onProgress?: (info: BookLoadProgressInfo) => void
+): Promise<Uint8Array<ArrayBuffer>> {
+  const totalBytes = parseInt(res.headers.get("content-length") || "0", 10) || 0;
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const ab = await res.arrayBuffer();
+    return new Uint8Array(ab);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loadedBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loadedBytes += value.byteLength;
+      onProgress?.({
+        loadedBytes,
+        totalBytes,
+        percent: totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : null,
+        phase: "download",
+      });
+    }
+  }
+  const merged = new Uint8Array(new ArrayBuffer(loadedBytes));
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return merged;
+}
+
 /**
  * Fetches AES-256-GCM encrypted payload when available and decrypts in memory
  * via WebCrypto (zero plaintext transport). Falls back to authenticated streamUrl
@@ -105,7 +181,8 @@ export async function acquireReaderSession(params: {
  */
 export async function fetchDecryptedBookBytes(
   session: ReaderSessionInfo,
-  fingerprint: string
+  fingerprint: string,
+  onProgress?: (info: BookLoadProgressInfo) => void
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (session.cipherStreamUrl && session.cipherKey) {
     const res = await fetch(session.cipherStreamUrl, {
@@ -115,8 +192,15 @@ export async function fetchDecryptedBookBytes(
       },
     });
     if (res.ok) {
-      const json = await res.json();
+      const text = await readResponseTextWithProgress(res, onProgress);
+      const json = JSON.parse(text);
       if (json?.success && json?.data?.payload_b64) {
+        onProgress?.({
+          loadedBytes: 0,
+          totalBytes: 0,
+          percent: 100,
+          phase: "decrypt",
+        });
         return decryptServerCipherEnvelope(
           session.cipherKey,
           json.data as ServerCipherEnvelope
@@ -138,6 +222,5 @@ export async function fetchDecryptedBookBytes(
     const errText = await fallbackRes.text().catch(() => "");
     throw new Error(errText || `বই লোড করতে ব্যর্থ (HTTP ${fallbackRes.status})।`);
   }
-  const ab = await fallbackRes.arrayBuffer();
-  return new Uint8Array(ab);
+  return readResponseBytesWithProgress(fallbackRes, onProgress);
 }

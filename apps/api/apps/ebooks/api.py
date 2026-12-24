@@ -1521,7 +1521,7 @@ def save_reading_progress_endpoint(request, ebook_id: str, payload: ReadingProgr
     else:
         percentage = Decimal(str(round((page / max(total, 1)) * 100, 2)))
 
-    dev_name = payload.device_name or request.META.get('HTTP_X_DEVICE_NAME') or "Web Browser"
+    dev_name = str(payload.device_name or request.META.get('HTTP_X_DEVICE_NAME') or "Web Browser").strip()[:128] or "Web Browser"
 
     from datetime import timezone as dt_timezone
     from django.utils.dateparse import parse_datetime
@@ -1718,7 +1718,11 @@ def delete_bookmark_endpoint(request, ebook_id: str, bookmark_id: str):
     user = get_authenticated_user(request)
     ebook = get_ebook_by_id_or_slug(ebook_id)
     _ensure_ebook_study_access(user, ebook)
-    deleted, _ = EBookBookmark.objects.filter(id=bookmark_id, user=user, ebook=ebook).delete()
+    try:
+        parsed_id = uuid.UUID(str(bookmark_id))
+    except (ValueError, AttributeError):
+        raise NotFoundException("বুকমার্ক পাওয়া যায়নি।")
+    deleted, _ = EBookBookmark.objects.filter(id=parsed_id, user=user, ebook=ebook).delete()
     if not deleted:
         raise NotFoundException("বুকমার্ক পাওয়া যায়নি।")
     return {"success": True, "message": "বুকমার্ক মুছে ফেলা হয়েছে।"}
@@ -1779,7 +1783,11 @@ def update_study_note_endpoint(request, ebook_id: str, note_id: str, payload: St
     user = get_authenticated_user(request)
     ebook = get_ebook_by_id_or_slug(ebook_id)
     _ensure_ebook_study_access(user, ebook)
-    item = EBookStudyNote.objects.filter(id=note_id, user=user, ebook=ebook).first()
+    try:
+        parsed_id = uuid.UUID(str(note_id))
+    except (ValueError, AttributeError):
+        raise NotFoundException("নোটটি পাওয়া যায়নি।")
+    item = EBookStudyNote.objects.filter(id=parsed_id, user=user, ebook=ebook).first()
     if not item:
         raise NotFoundException("নোটটি পাওয়া যায়নি।")
 
@@ -1804,7 +1812,11 @@ def delete_study_note_endpoint(request, ebook_id: str, note_id: str):
     user = get_authenticated_user(request)
     ebook = get_ebook_by_id_or_slug(ebook_id)
     _ensure_ebook_study_access(user, ebook)
-    deleted, _ = EBookStudyNote.objects.filter(id=note_id, user=user, ebook=ebook).delete()
+    try:
+        parsed_id = uuid.UUID(str(note_id))
+    except (ValueError, AttributeError):
+        raise NotFoundException("নোটটি পাওয়া যায়নি।")
+    deleted, _ = EBookStudyNote.objects.filter(id=parsed_id, user=user, ebook=ebook).delete()
     if not deleted:
         raise NotFoundException("নোটটি পাওয়া যায়নি।")
     return {"success": True, "message": "নোট মুছে ফেলা হয়েছে।"}

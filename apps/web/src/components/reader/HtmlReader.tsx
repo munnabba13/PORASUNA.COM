@@ -177,6 +177,27 @@ export function HtmlReader({
   const [lineHeight, setLineHeight] = useState<number>(1.6);
   const [fontFamily, setFontFamily] = useState<FontFamilyOption>("system");
   const [pageMargin, setPageMargin] = useState<PageMarginOption>("normal");
+  const [reflowOverlay, setReflowOverlay] = useState<{
+    progress: number;
+    message: string;
+    detail: string;
+    variant: "reflow" | "layout";
+  } | null>(null);
+  const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reflowBuildTokenRef = useRef<number>(0);
+
+  const showToast = useCallback((message: string, isError: boolean = false) => {
+    setToast({ message, isError });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Reading Mode / Auto-Scroll states
   const [isReadingMode, setIsReadingMode] = useState<boolean>(false);
@@ -249,26 +270,122 @@ export function HtmlReader({
     [updatePreference]
   );
 
+  const runReflowTransition = useCallback(
+    (
+      nextReflow: boolean,
+      applyMutation: () => void,
+      options?: { variant?: "reflow" | "layout"; customTitle?: string }
+    ) => {
+      const token = ++reflowBuildTokenRef.current;
+      const variant = options?.variant ?? "reflow";
+      setReflowOverlay({
+        progress: 18,
+        message:
+          options?.customTitle ||
+          (nextReflow
+            ? "মোবাইল রিফ্লো ভিউ তৈরি হচ্ছে..."
+            : "মূল পেজ লেআউট পুনর্গঠন করা হচ্ছে..."),
+        detail:
+          "বইয়ের সাইজ বড় হওয়ায় ফন্ট এবং পেজ রিফ্লো বিল্ড হতে কিছুক্ষণ সময় লাগছে। অনুগ্রহ করে অপেক্ষা করুন।",
+        variant,
+      });
+
+      // Double rAF guarantees the progress overlay paints BEFORE heavy layout recalculation
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (reflowBuildTokenRef.current !== token) return;
+          setReflowOverlay((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  progress: 48,
+                  message: nextReflow
+                    ? "টেক্সট, কলাম ও ছবি স্ক্রিনে ফিট করা হচ্ছে..."
+                    : "পৃষ্ঠার ফরম্যাট ও ফন্ট পুনরায় সাজানো হচ্ছে...",
+                }
+              : null
+          );
+
+          applyMutation();
+
+          setTimeout(() => {
+            if (reflowBuildTokenRef.current !== token) return;
+            setReflowOverlay((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    progress: 82,
+                    message: "ফন্ট ও পেজ লেআউট যাচাই হচ্ছে...",
+                  }
+                : null
+            );
+
+            const iframeDoc =
+              iframeRef.current?.contentDocument ||
+              iframeRef.current?.contentWindow?.document;
+            const fontsReady =
+              iframeDoc?.fonts && typeof iframeDoc.fonts.ready?.then === "function"
+                ? iframeDoc.fonts.ready.catch(() => {})
+                : Promise.resolve();
+            const cap = new Promise<void>((resolve) => setTimeout(resolve, 650));
+
+            Promise.race([fontsReady, cap]).then(() => {
+              if (reflowBuildTokenRef.current !== token) return;
+              setReflowOverlay((prev) =>
+                prev ? { ...prev, progress: 100, message: "প্রস্তুত!" } : null
+              );
+              setTimeout(() => {
+                if (reflowBuildTokenRef.current !== token) return;
+                setReflowOverlay(null);
+                showToast(
+                  options?.customTitle
+                    ? "ফন্ট ও লেআউট আপডেট হয়েছে"
+                    : nextReflow
+                    ? "রিফ্লো মোড চালু হয়েছে"
+                    : "মূল পেজ ভিউ ফিরে এসেছে"
+                );
+              }, 160);
+            });
+          }, 140);
+        });
+      });
+    },
+    [showToast]
+  );
+
   const updateLayoutMode = useCallback(
     (nextMode: PageLayoutMode, disableReflow: boolean = false) => {
-      setLayoutMode(nextMode);
       if (disableReflow) {
-        setIsReflowMode(false);
-        updatePreference({ layoutMode: nextMode, isReflowMode: false });
+        runReflowTransition(
+          false,
+          () => {
+            setLayoutMode(nextMode);
+            setIsReflowMode(false);
+            updatePreference({ layoutMode: nextMode, isReflowMode: false });
+          },
+          {
+            variant: "layout",
+            customTitle:
+              nextMode === "spread"
+                ? "২-পেজ স্প্রেড লেআউট তৈরি হচ্ছে..."
+                : "ফ্লিপ পেজ লেআউট তৈরি হচ্ছে...",
+          }
+        );
       } else {
+        setLayoutMode(nextMode);
         updatePreference({ layoutMode: nextMode });
       }
     },
-    [updatePreference]
+    [runReflowTransition, updatePreference]
   );
 
   const toggleReflowMode = useCallback(() => {
-    setIsReflowMode((prev) => {
-      const next = !prev;
+    const next = !liveStateRef.current.isReflowMode;
+    runReflowTransition(next, () => {
+      setIsReflowMode(next);
       updatePreference({ isReflowMode: next });
-      return next;
     });
-  }, [updatePreference]);
+  }, [runReflowTransition, updatePreference]);
 
   const updateFontSize = useCallback(
     (nextSize: number) => {
@@ -290,10 +407,24 @@ export function HtmlReader({
 
   const updateFontFamily = useCallback(
     (nextFont: FontFamilyOption) => {
+      if (totalPagesRef.current >= 15) {
+        runReflowTransition(
+          liveStateRef.current.isReflowMode,
+          () => {
+            setFontFamily(nextFont);
+            updatePreference({ fontFamily: nextFont });
+          },
+          {
+            variant: "layout",
+            customTitle: "বইয়ের ফন্ট পরিবর্তন ও রি-বিল্ড হচ্ছে...",
+          }
+        );
+        return;
+      }
       setFontFamily(nextFont);
       updatePreference({ fontFamily: nextFont });
     },
-    [updatePreference]
+    [runReflowTransition, updatePreference]
   );
 
   const updatePageMargin = useCallback(
@@ -305,19 +436,27 @@ export function HtmlReader({
   );
 
   const resetTypography = useCallback(() => {
-    setIsReflowMode(false);
-    setFontSize(100);
-    setLineHeight(1.6);
-    setFontFamily("system");
-    setPageMargin("normal");
-    updatePreference({
-      isReflowMode: false,
-      fontSize: 100,
-      lineHeight: 1.6,
-      fontFamily: "system",
-      pageMargin: "normal",
-    });
-  }, [updatePreference]);
+    const applyReset = () => {
+      setIsReflowMode(false);
+      setFontSize(100);
+      setLineHeight(1.6);
+      setFontFamily("system");
+      setPageMargin("normal");
+      updatePreference({
+        isReflowMode: false,
+        fontSize: 100,
+        lineHeight: 1.6,
+        fontFamily: "system",
+        pageMargin: "normal",
+      });
+    };
+    if (liveStateRef.current.isReflowMode) {
+      runReflowTransition(false, applyReset);
+    } else {
+      applyReset();
+      showToast("ফন্ট ও লেআউট রিসেট হয়েছে");
+    }
+  }, [runReflowTransition, showToast, updatePreference]);
 
   const updateTtsRate = useCallback(
     (nextRate: number) => {
@@ -826,6 +965,12 @@ export function HtmlReader({
   // Loading & Content states
   const [loadingDoc, setLoadingDoc] = useState<boolean>(true);
   const [loadingMessage, setLoadingMessage] = useState<string>("নিরাপদ বই লোড হচ্ছে...");
+  const [loadingDetail, setLoadingDetail] = useState<string>(
+    "বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।"
+  );
+  const [loadingProgress, setLoadingProgress] = useState<number>(8);
+  const [isOfflineLoad, setIsOfflineLoad] = useState<boolean>(false);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [isFirstTimeLoad] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     try {
@@ -905,6 +1050,7 @@ export function HtmlReader({
     try {
       if (isSavedOffline) {
         await removeOfflineCopy();
+        showToast("অফলাইন কপি মুছে ফেলা হয়েছে");
         return;
       }
       await saveForOffline({
@@ -922,8 +1068,9 @@ export function HtmlReader({
         forensicMeta,
         watermarkText,
       });
+      showToast("বইটি অফলাইনের জন্য এনক্রিপ্টেড সেভ হয়েছে ✓");
     } catch (err: any) {
-      alert(err?.message || "অফলাইনে সংরক্ষণ করা যায়নি।");
+      showToast(err?.message || "অফলাইনে সংরক্ষণ করা যায়নি।", true);
     }
   }, [
     isSavedOffline,
@@ -932,12 +1079,14 @@ export function HtmlReader({
     readerIdentity,
     forensicMeta,
     watermarkText,
+    showToast,
   ]);
 
   // Pending Resume-Reading state (restored once iframe & Paged.js layout settle)
   const pendingResumeRef = useRef<{ page: number; scrollRatio: number; restored: boolean } | null>(null);
   const isRestoringPositionRef = useRef<boolean>(false);
 
+  const totalPagesRef = useRef<number>(initialTotalPages || 1);
   // Sync reading progress hook
   const {
     currentPage,
@@ -1229,22 +1378,37 @@ export function HtmlReader({
             }
           }catch(e){}
         }
+        function reportProgress(pct, message, detail){
+          try{
+            if(window.parent && window.parent !== window){
+              window.parent.postMessage({
+                type: 'porasuna:build-progress',
+                percent: Math.max(0, Math.min(100, Math.round(pct))),
+                message: message || '',
+                detail: detail || ''
+              }, '*');
+            }
+          }catch(e){}
+        }
         function finish(){
           if(done)return;
           done=true;
           ensureCacheOnBody();
+          reportProgress(94, 'বইয়ের বাংলা ফন্ট লোড হচ্ছে...', 'সবগুলো ফন্ট প্রস্তুত হলেই পুরো বই দেখা যাবে।');
           var fontsPromise=(document.fonts&&document.fonts.ready)?document.fonts.ready.catch(function(){}):Promise.resolve();
           var timeoutPromise=new Promise(function(r){setTimeout(r,8000);});
           Promise.race([fontsPromise,timeoutPromise]).then(function(){
             ensureCacheOnBody();
             requestAnimationFrame(function(){
               ensureCacheOnBody();
+              reportProgress(100, 'বই সম্পূর্ণ প্রস্তুত!', '');
               document.documentElement.dataset.porasunaReady='true';
               document.dispatchEvent(new CustomEvent('porasuna:document-ready'));
             });
           });
         }
         var hooked=false;
+        var builtPageCount=0;
         function hookPaged(){
           if(hooked)return;
           if(window.PagedPolyfill && typeof window.PagedPolyfill.preview==='function'){
@@ -1252,6 +1416,7 @@ export function HtmlReader({
             var origPreview=window.PagedPolyfill.preview.bind(window.PagedPolyfill);
             window.PagedPolyfill.preview=function(){
               captureCache();
+              reportProgress(68, 'বইয়ের পেজ বিল্ড শুরু হচ্ছে...', 'বইয়ের সাইজ বড় হওয়ায় ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।');
               var res;
               try{res=origPreview.apply(this,arguments);}catch(e){finish();throw e;}
               return Promise.resolve(res).then(function(val){
@@ -1266,6 +1431,17 @@ export function HtmlReader({
           if(window.Paged && typeof window.Paged.registerHandlers==='function'){
             try{
               var H=class extends window.Paged.Handler{
+                afterPageLayout(){
+                  builtPageCount++;
+                  var est=Math.min(92, 68 + Math.round(24 * (1 - Math.exp(-builtPageCount / 35))));
+                  if(builtPageCount===1 || builtPageCount%4===0){
+                    reportProgress(
+                      est,
+                      'বইয়ের পেজ বিল্ড হচ্ছে... (' + builtPageCount + 'টি পেজ তৈরি)',
+                      'বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।'
+                    );
+                  }
+                }
                 afterRendered(){setTimeout(finish,80);}
               };
               window.Paged.registerHandlers(H);
@@ -1277,6 +1453,7 @@ export function HtmlReader({
         var hasPaged=!!(window.PagedPolyfill||window.Paged||document.querySelector('script[src*="pagedjs"],script[src*="paged.polyfill"]'));
         if(!hasPaged){
           var onReadyCheck=function(){
+            reportProgress(76, 'গাণিতিক ফর্মুলা ও কনটেন্ট প্রস্তুত হচ্ছে...', 'বইয়ের ফন্ট এবং লেআউট সাজানো হচ্ছে।');
             var mjxWait=(window.MathJax&&window.MathJax.startup&&window.MathJax.startup.promise)?window.MathJax.startup.promise.catch(function(){}):Promise.resolve();
             mjxWait.then(function(){setTimeout(finish,50);});
           };
@@ -1324,16 +1501,23 @@ export function HtmlReader({
     async function loadSecureHtml() {
       setLoadingDoc(true);
       setErrorMessage(null);
+      setLoadingProgress(12);
       setLoadingMessage("নিরাপদ রিডার লাইসেন্স যাচাই হচ্ছে...");
+      setLoadingDetail("বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।");
 
       const fingerprint = await getDeviceFingerprint();
       const isOfflineNow = typeof navigator !== "undefined" && !navigator.onLine;
 
       if (isOfflineNow && !isAdminPreview) {
+        setIsOfflineLoad(true);
+        setLoadingProgress(28);
+        setLoadingMessage("অফলাইন ভল্ট থেকে এনক্রিপ্টেড বই পড়া হচ্ছে...");
         const offline = await getOfflineBook({ ebookId, fileId, isSample, fingerprint });
         if (offline) {
           setReaderIdentity(offline.readerIdentity || "");
           setForensicMeta(offline.forensicMeta || null);
+          setLoadingProgress(55);
+          setLoadingMessage("অফলাইন বই ডিক্রিপ্ট সম্পন্ন, পেজ বিল্ড হচ্ছে...");
           const offlineHtml = new TextDecoder("utf-8").decode(offline.bytes);
           await mountDecodedHtml(offlineHtml, true);
           return;
@@ -1341,6 +1525,8 @@ export function HtmlReader({
       }
 
       try {
+        setIsOfflineLoad(false);
+        setLoadingProgress(18);
         const session = await acquireReaderSession({
           ebookId,
           fileId,
@@ -1358,8 +1544,31 @@ export function HtmlReader({
         }
         setForensicMeta(session.forensicMeta || null);
 
-        setLoadingMessage("এনক্রিপ্টেড কনটেন্ট ডিক্রিপ্ট হচ্ছে...");
-        const plainBytes = await fetchDecryptedBookBytes(session, fingerprint);
+        setLoadingProgress(24);
+        setLoadingMessage("নিরাপদ বই ডাউনলোড হচ্ছে...");
+        const plainBytes = await fetchDecryptedBookBytes(session, fingerprint, (info) => {
+          if (isCancelled) return;
+          if (info.phase === "decrypt") {
+            setLoadingProgress(58);
+            setLoadingMessage("এনক্রিপ্টেড কনটেন্ট ডিক্রিপ্ট হচ্ছে...");
+            setLoadingDetail("নিরাপদ মেমোরিতে বই খোলা হচ্ছে — কোন অস্থায়ী ফাইল সংরক্ষণ করা হয় না।");
+            return;
+          }
+          const mbLoaded = (info.loadedBytes / (1024 * 1024)).toFixed(1);
+          if (info.percent !== null && info.totalBytes > 0) {
+            const mbTotal = (info.totalBytes / (1024 * 1024)).toFixed(1);
+            const scaled = 24 + Math.round(info.percent * 0.32);
+            setLoadingProgress(scaled);
+            setLoadingMessage(`বই ডাউনলোড হচ্ছে... (${mbLoaded} / ${mbTotal} MB)`);
+            setLoadingDetail("ডাউনলোড শেষে ফন্ট এবং পেজ বিল্ড হবে — অনুগ্রহ করে অপেক্ষা করুন।");
+          } else {
+            setLoadingMessage(`বই ডাউনলোড হচ্ছে... (${mbLoaded} MB)`);
+          }
+        });
+        if (isCancelled) return;
+        setLoadingProgress(64);
+        setLoadingMessage("বইয়ের ফন্ট এবং পেজ বিল্ড শুরু হচ্ছে...");
+        setLoadingDetail("বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।");
         const rawHtml = new TextDecoder("utf-8").decode(plainBytes);
         await mountDecodedHtml(rawHtml, false);
 
@@ -1380,8 +1589,11 @@ export function HtmlReader({
           try {
             const offline = await getOfflineBook({ ebookId, fileId, isSample, fingerprint });
             if (offline) {
+              setIsOfflineLoad(true);
               setReaderIdentity(offline.readerIdentity || "");
               setForensicMeta(offline.forensicMeta || null);
+              setLoadingProgress(55);
+              setLoadingMessage("অফলাইন ভল্ট থেকে বইটি খোলা হচ্ছে...");
               const offlineHtml = new TextDecoder("utf-8").decode(offline.bytes);
               await mountDecodedHtml(offlineHtml, true);
               return;
@@ -1403,7 +1615,27 @@ export function HtmlReader({
     return () => {
       isCancelled = true;
     };
-  }, [ebookId, fileId, isSample, isAdminPreview, setIsOfflinePlayback]);
+  }, [ebookId, fileId, isSample, isAdminPreview, setIsOfflinePlayback, reloadNonce]);
+
+  // Listen to real Paged.js / Font / MathJax build progress messages posted by the iframe bridge
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || data.type !== "porasuna:build-progress") return;
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (typeof data.percent === "number") {
+        setLoadingProgress((prev) => Math.max(prev, Math.min(100, data.percent)));
+      }
+      if (typeof data.message === "string" && data.message.trim()) {
+        setLoadingMessage(data.message);
+      }
+      if (typeof data.detail === "string" && data.detail.trim()) {
+        setLoadingDetail(data.detail);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   // Clean up any previous iframe DRM listener set on unmount
   useEffect(() => {
@@ -1556,6 +1788,7 @@ export function HtmlReader({
     isReflowMode,
     isHudVisible,
   };
+  totalPagesRef.current = totalPages;
 
   // Keep page visibility synchronized when layout, reflow, or page changes
   useEffect(() => {
@@ -2422,14 +2655,16 @@ export function HtmlReader({
   const handleDownloadBook = useCallback(async () => {
     if (!streamUrlRef.current || !canDownload || downloading) return;
     setDownloading(true);
+    showToast("ডাউনলোড শুরু হচ্ছে...");
     try {
       await downloadProtectedEbook(streamUrlRef.current, title, "html");
+      showToast("ডাউনলোড সম্পন্ন হয়েছে ✓");
     } catch (err: any) {
-      alert(err?.message || "ফাইল ডাউনলোড করা যায়নি।");
+      showToast(err?.message || "ফাইল ডাউনলোড করা যায়নি।", true);
     } finally {
       setDownloading(false);
     }
-  }, [canDownload, downloading, title]);
+  }, [canDownload, downloading, title, showToast]);
 
   // Overall brightness filter
   const brightnessFilter = brightness !== 100
@@ -2536,10 +2771,58 @@ export function HtmlReader({
         {loadingDoc && (
           <ReaderLoadingOverlay
             loadingMessage={loadingMessage}
+            detailMessage={loadingDetail}
+            progress={loadingProgress}
+            isOffline={isOfflineLoad}
             isFirstTimeLoad={isFirstTimeLoad}
-            subtitle="ডকুমেন্ট এবং ফর্মুলা লেআউট ইঞ্জিন প্রস্তুত হচ্ছে..."
+            subtitle="বইয়ের সাইজ বড় হওয়ায় বইয়ের ফন্ট এবং পেজ বিল্ড হতে কিছুক্ষণ সময় লাগছে।"
+            overlayMode="absolute"
+            stages={[
+              {
+                label: "লাইসেন্স",
+                done: loadingProgress >= 20,
+                active: loadingProgress < 20,
+              },
+              {
+                label: isOfflineLoad ? "অফলাইন রিড" : "ডাউনলোড ও ডিক্রিপ্ট",
+                done: loadingProgress >= 62,
+                active: loadingProgress >= 20 && loadingProgress < 62,
+              },
+              {
+                label: "ফন্ট ও পেজ বিল্ড",
+                done: loadingProgress >= 98,
+                active: loadingProgress >= 62 && loadingProgress < 98,
+              },
+            ]}
+            onRetry={() => setReloadNonce((n) => n + 1)}
+            onCancel={onClose}
+          />
+        )}
+
+        {/* Reflow / Layout Building Overlay */}
+        {!loadingDoc && reflowOverlay && (
+          <ReaderLoadingOverlay
+            loadingMessage={reflowOverlay.message}
+            detailMessage={reflowOverlay.detail}
+            progress={reflowOverlay.progress}
+            isFirstTimeLoad={false}
+            variant={reflowOverlay.variant}
             overlayMode="absolute"
           />
+        )}
+
+        {/* Non-blocking UX Toast */}
+        {toast && (
+          <div
+            role="status"
+            className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-2xl border backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-150 ${
+              toast.isError
+                ? "bg-rose-950/95 border-rose-500/60 text-rose-100"
+                : "bg-slate-900/95 border-emerald-500/50 text-emerald-200"
+            }`}
+          >
+            {toast.message}
+          </div>
         )}
 
         {errorMessage ? (
@@ -2548,7 +2831,14 @@ export function HtmlReader({
             <h3 className="text-base font-bold text-white mb-1">ই-বুকটি লোড করা সম্ভব হয়নি</h3>
             <p className="text-xs text-slate-400 leading-relaxed mb-6">{errorMessage}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              <Button
+                size="sm"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                আবার চেষ্টা করুন
+              </Button>
+              <Button asChild variant="outline" size="sm">
                 <Link href={`/login?redirect=${encodeURIComponent(`/reader/${ebookId}`)}`}>লগইন করুন</Link>
               </Button>
               <Button asChild variant="outline" size="sm">
